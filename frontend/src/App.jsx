@@ -12,6 +12,7 @@ import Dashboard from "./pages/Dashboard";
 import API from "./api";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
+import { SocketProvider } from "./context/SocketContext";
 import Button from "./components/ui/Button";
 
 import "./pages/Dashboard.css";
@@ -67,9 +68,22 @@ function ProtectedRoute({ children }) {
     );
   }
 
-  return authStatus === "authenticated"
-    ? children
-    : <Navigate to="/" replace />;
+  return authStatus === "authenticated" ? (
+    <SocketProvider
+      enabled
+      onAuthFailure={() => {
+        localStorage.removeItem("access_token");
+        localStorage.removeItem("user");
+        sessionStorage.removeItem("access_token");
+        sessionStorage.removeItem("user");
+        setAuthStatus("unauthenticated");
+      }}
+    >
+      {children}
+    </SocketProvider>
+  ) : (
+    <Navigate to="/" replace />
+  );
 }
 
 function App() {

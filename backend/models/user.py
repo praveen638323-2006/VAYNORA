@@ -52,6 +52,12 @@ class User(db.Model):
         nullable=False
     )
 
+    # Presence Last-Seen Timestamp
+    last_seen_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True
+    )
+
     # Password Hashing
     def set_password(self, password):
         self.password_hash = generate_password_hash(password)

@@ -42,6 +42,13 @@ class Conversation(db.Model):
         index=True
     )
 
+    # Last Activity Timestamp
+    last_message_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True,
+        index=True
+    )
+
     # Relationships
     members = db.relationship(
         "ConversationMember",

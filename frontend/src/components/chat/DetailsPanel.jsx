@@ -1,10 +1,12 @@
 import { UserMinus, UserPlus, X } from "lucide-react";
 import Avatar from "../ui/Avatar";
 import { SkeletonList } from "../ui/Skeleton";
+import { formatLastSeen } from "../../utils/chatHelpers";
 
 function DetailsPanel({
   selectedChat,
   currentUserId,
+  presenceByUser = {},
   groupMembers,
   membersLoading,
   onClose,
@@ -27,6 +29,11 @@ function DetailsPanel({
       })
     : "—";
 
+  const personalPresenceText = formatLastSeen(
+    selectedChat.otherUser?.is_online,
+    selectedChat.otherUser?.last_seen_at
+  );
+
   return (
     <aside className="vn-details-panel" aria-label="Conversation details">
       <div className="vn-details-header">
@@ -42,17 +49,31 @@ function DetailsPanel({
       </div>
 
       <div className="vn-details-profile">
-        <Avatar
-          name={selectedChat.name}
-          src={selectedChat.otherUser?.profile_picture}
-          size={68}
-        />
+        <div className="vn-avatar-wrap">
+          <Avatar
+            name={selectedChat.name}
+            src={selectedChat.otherUser?.profile_picture}
+            size={68}
+          />
+          {!isGroup && selectedChat.otherUser?.is_online && (
+            <span className="vn-presence-dot online" aria-label="Online" />
+          )}
+        </div>
         <h2>{selectedChat.name}</h2>
         <p>
           {isGroup
             ? `Group conversation · ${groupMembers.length || selectedChat.participants?.length || 0} members`
             : selectedChat.otherUser?.email || "Personal conversation"}
         </p>
+        {!isGroup && (
+          <small
+            className={`vn-details-presence ${
+              selectedChat.otherUser?.is_online ? "online" : ""
+            }`}
+          >
+            {personalPresenceText}
+          </small>
+        )}
       </div>
 
       <div className="vn-details-section">
@@ -92,20 +113,33 @@ function DetailsPanel({
               {groupMembers.map((member) => {
                 const isAdmin = member.role === "admin";
                 const isSelf = Number(member.id) === Number(currentUserId);
+                const livePresence = presenceByUser[member.id];
+                const isMemberOnline = livePresence?.is_online ?? false;
 
                 return (
                   <div className="vn-member-row" key={member.id}>
-                    <Avatar
-                      name={member.full_name}
-                      src={member.profile_picture}
-                      size={34}
-                    />
+                    <div className="vn-avatar-wrap">
+                      <Avatar
+                        name={member.full_name}
+                        src={member.profile_picture}
+                        size={34}
+                      />
+                      {isMemberOnline && (
+                        <span
+                          className="vn-presence-dot vn-presence-dot--sm online"
+                          aria-label="Online"
+                        />
+                      )}
+                    </div>
                     <div className="vn-member-info">
                       <strong>
                         {member.full_name}
                         {isSelf ? " (You)" : ""}
                       </strong>
-                      <small>{isAdmin ? "Group Admin" : "Member"}</small>
+                      <small>
+                        {isAdmin ? "Group Admin" : "Member"}
+                        {isMemberOnline ? " · Online" : ""}
+                      </small>
                     </div>
 
                     {currentUserIsAdmin && !isAdmin && !isSelf && (

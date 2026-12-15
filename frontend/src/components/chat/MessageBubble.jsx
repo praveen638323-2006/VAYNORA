@@ -1,4 +1,4 @@
-import { CheckCheck, Pencil, Trash2 } from "lucide-react";
+import { Check, CheckCheck, Clock, Pencil, Trash2 } from "lucide-react";
 import { formatMessageTime } from "../../utils/chatHelpers";
 
 function MessageBubble({
@@ -15,6 +15,28 @@ function MessageBubble({
   onRequestDelete,
 }) {
   const time = formatMessageTime(item.created_at);
+  const isPending =
+    item.deliveryState === "sending" || item.deliveryState === "queued";
+  const canModify = isMine && !isPending && item.id != null;
+
+  const readBy = item.read_by || [];
+  const deliveryStatus = item.delivery_status || "sent";
+  const latestRead = readBy.length > 0 ? readBy[readBy.length - 1] : null;
+  const readTimeLabel = latestRead?.read_at
+    ? formatMessageTime(latestRead.read_at)
+    : "";
+
+  const receiptTooltip =
+    readBy.length > 0
+      ? readBy
+          .map(
+            (r) =>
+              `${r.full_name || "Read"} at ${formatMessageTime(r.read_at)}`
+          )
+          .join(", ")
+      : deliveryStatus === "delivered"
+        ? "Delivered"
+        : "Sent";
 
   return (
     <div className={`vn-message-row ${isMine ? "sent" : "received"}`}>
@@ -64,11 +86,40 @@ function MessageBubble({
 
             <div className="vn-message-meta">
               {item.updated_at && <span className="vn-edited-tag">(edited)</span>}
-              <span>{time}</span>
-              {isMine && <CheckCheck size={13} aria-hidden="true" />}
+              <span>
+                {item.deliveryState === "queued"
+                  ? "Queued"
+                  : item.deliveryState === "sending"
+                    ? "Sending..."
+                    : time}
+              </span>
+              {isMine && (
+                <span
+                  className={`vn-receipt-indicator vn-receipt--${
+                    isPending ? "pending" : deliveryStatus
+                  }`}
+                  title={isPending ? "Pending" : receiptTooltip}
+                  aria-label={isPending ? "Pending" : receiptTooltip}
+                >
+                  {isPending ? (
+                    <Clock size={12} aria-hidden="true" />
+                  ) : deliveryStatus === "read" ? (
+                    <>
+                      <CheckCheck size={13} aria-hidden="true" />
+                      {readTimeLabel && (
+                        <span className="vn-read-time">Read {readTimeLabel}</span>
+                      )}
+                    </>
+                  ) : deliveryStatus === "delivered" ? (
+                    <CheckCheck size={13} aria-hidden="true" />
+                  ) : (
+                    <Check size={13} aria-hidden="true" />
+                  )}
+                </span>
+              )}
             </div>
 
-            {isMine && (
+            {canModify && (
               <div className="vn-message-actions">
                 <button
                   type="button"

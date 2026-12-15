@@ -1,11 +1,21 @@
-from datetime import datetime, timezone
-
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
-from extensions import db
-from models import Conversation, ConversationMember, User, Message
+from extensions import db, socketio
+from models import Conversation, ConversationMember, User, Message, MessageReceipt
+from services.messaging_service import (
+    broadcast_to_conversation_members,
+    compute_unread_count,
+    create_message as create_persisted_message,
+    delete_message_record,
+    mark_conversation_read,
+    serialize_message,
+    update_message as update_persisted_message,
+    user_room_name,
+)
+from services.presence_service import get_online_user_ids, is_user_online
 
 
 conversations_bp = Blueprint(
@@ -13,8 +23,6 @@ conversations_bp = Blueprint(
     __name__,
     url_prefix="/api/conversations"
 )
-
-MAX_MESSAGE_LENGTH = 10000
 
 
 def _get_json_dict():
@@ -60,18 +68,7 @@ def _escape_like(value):
 
 
 def _serialize_message(message, include_sender_name=False):
-    payload = {
-        "id": message.id,
-        "conversation_id": message.conversation_id,
-        "sender_id": message.sender_id,
-        "content": message.content,
-        "message_type": message.message_type,
-        "created_at": message.created_at.isoformat(),
-        "updated_at": message.updated_at.isoformat() if message.updated_at else None,
-    }
-    if include_sender_name:
-        payload["sender_name"] = message.sender.full_name if message.sender else None
-    return payload
+    return serialize_message(message, include_sender_name=include_sender_name)
 
 
 # ==========================================
@@ -211,31 +208,80 @@ def get_conversations():
         .filter(
             ConversationMember.user_id == current_user_id
         )
-        .order_by(Conversation.created_at.desc())
+        .order_by(
+            func.coalesce(Conversation.last_message_at, Conversation.created_at).desc(),
+            Conversation.id.desc(),
+        )
         .all()
     )
+
+    conv_ids = [c.id for c in conversations]
+    last_messages_by_conv = {}
+
+    if conv_ids:
+        latest_msg_ids_subq = (
+            db.session.query(func.max(Message.id).label("max_id"))
+            .filter(Message.conversation_id.in_(conv_ids))
+            .group_by(Message.conversation_id)
+            .subquery()
+        )
+        latest_messages = (
+            Message.query.options(
+                selectinload(Message.sender),
+                selectinload(Message.receipts).selectinload(MessageReceipt.user),
+            )
+            .filter(Message.id.in_(db.select(latest_msg_ids_subq.c.max_id)))
+            .all()
+        )
+        for msg in latest_messages:
+            last_messages_by_conv[msg.conversation_id] = serialize_message(
+                msg,
+                include_sender_name=True,
+            )
 
     result = []
 
     for conversation in conversations:
         participants = []
+        current_membership = None
 
         for member in conversation.members:
+            if member.user_id == current_user_id:
+                current_membership = member
             user = member.user
             if user:
                 participants.append({
                     "id": user.id,
                     "full_name": user.full_name,
                     "email": user.email,
-                    "profile_picture": user.profile_picture
+                    "profile_picture": user.profile_picture,
+                    "is_online": is_user_online(user.id),
+                    "last_seen_at": (
+                        user.last_seen_at.isoformat() if user.last_seen_at else None
+                    ),
                 })
+
+        last_msg = last_messages_by_conv.get(conversation.id)
+        last_activity = (
+            conversation.last_message_at.isoformat()
+            if conversation.last_message_at
+            else (last_msg["created_at"] if last_msg else conversation.created_at.isoformat())
+        )
+        unread_count = compute_unread_count(
+            conversation.id,
+            current_user_id,
+            current_membership.last_read_message_id if current_membership else None,
+        )
 
         result.append({
             "conversation_id": conversation.id,
             "conversation_type": conversation.conversation_type,
             "name": conversation.name,
             "created_at": conversation.created_at.isoformat(),
-            "participants": participants
+            "last_message_at": last_activity,
+            "last_message": last_msg,
+            "unread_count": unread_count,
+            "participants": participants,
         })
 
     return jsonify({
@@ -267,70 +313,34 @@ def send_message(conversation_id):
             "message": "Invalid request data"
         }), 400
 
-    content = data.get("content")
-
-    # Validate message content
-    if not isinstance(content, str) or not content.strip():
-        return jsonify({
-            "success": False,
-            "message": "Message content cannot be empty"
-        }), 400
-
-    content = content.strip()
-    if len(content) > MAX_MESSAGE_LENGTH:
-        return jsonify({
-            "success": False,
-            "message": f"Message cannot exceed {MAX_MESSAGE_LENGTH} characters"
-        }), 400
-
-    # Check conversation exists
-    conversation = db.session.get(
-        Conversation,
-        conversation_id
+    msg_data, already_existed, err_msg, status_code = create_persisted_message(
+        conversation_id=conversation_id,
+        sender_id=current_user_id,
+        content=data.get("content"),
+        client_message_id=data.get("client_message_id"),
+        online_user_ids=get_online_user_ids(),
     )
 
-    if not conversation:
+    if err_msg:
         return jsonify({
             "success": False,
-            "message": "Conversation not found"
-        }), 404
+            "message": err_msg
+        }), status_code
 
-    # Check membership
-    membership = ConversationMember.query.filter_by(
-        conversation_id=conversation_id,
-        user_id=current_user_id
-    ).first()
-
-    if not membership:
-        return jsonify({
-            "success": False,
-            "message": "You are not a member of this conversation"
-        }), 403
-
-    try:
-        message = Message(
-            conversation_id=conversation_id,
-            sender_id=current_user_id,
-            content=content,
-            message_type="text"
+    if not already_existed:
+        broadcast_to_conversation_members(
+            socketio,
+            conversation_id,
+            "new_message",
+            msg_data,
         )
 
-        db.session.add(message)
-        db.session.commit()
-
-        return jsonify({
-            "success": True,
-            "message": "Message sent successfully",
-            "data": _serialize_message(message)
-        }), 201
-
-    except Exception:
-        db.session.rollback()
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to send message"
-        }), 500
+    return jsonify({
+        "success": True,
+        "message": "Message sent successfully",
+        "duplicate": already_existed,
+        "data": msg_data,
+    }), (200 if already_existed else 201)
 
 
 # ==========================================
@@ -371,10 +381,32 @@ def get_messages(conversation_id):
             "message": "You are not a member of this conversation"
         }), 403
 
-    messages = (
+    after_id_raw = request.args.get("after_id")
+    after_id = None
+    if after_id_raw is not None and after_id_raw != "":
+        try:
+            after_id = _parse_int_id(after_id_raw)
+            if after_id < 0:
+                raise ValueError("Negative after_id")
+        except (ValueError, TypeError):
+            return jsonify({
+                "success": False,
+                "message": "Invalid after_id"
+            }), 400
+
+    query = (
         Message.query
-        .options(selectinload(Message.sender))
-        .filter_by(conversation_id=conversation_id)
+        .options(
+            selectinload(Message.sender),
+            selectinload(Message.receipts).selectinload(MessageReceipt.user),
+        )
+        .filter(Message.conversation_id == conversation_id)
+    )
+    if after_id is not None:
+        query = query.filter(Message.id > after_id)
+
+    messages = (
+        query
         .order_by(
             Message.created_at.asc(),
             Message.id.asc()
@@ -392,6 +424,70 @@ def get_messages(conversation_id):
         "conversation_id": conversation_id,
         "total_messages": len(message_list),
         "messages": message_list
+    }), 200
+
+
+# ==========================================
+# MARK CONVERSATION READ
+# ==========================================
+
+@conversations_bp.route(
+    "/<int:conversation_id>/read",
+    methods=["POST"]
+)
+@jwt_required()
+def mark_read_route(conversation_id):
+
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
+
+    data = request.get_json(silent=True) or {}
+    up_to_id = data.get("up_to_message_id") if isinstance(data, dict) else None
+    if up_to_id is not None:
+        try:
+            up_to_id = _parse_int_id(up_to_id)
+        except (ValueError, TypeError):
+            return jsonify({
+                "success": False,
+                "message": "Invalid up_to_message_id"
+            }), 400
+
+    result, err_msg, status_code = mark_conversation_read(
+        conversation_id=conversation_id,
+        user_id=current_user_id,
+        up_to_message_id=up_to_id,
+    )
+
+    if err_msg:
+        return jsonify({
+            "success": False,
+            "message": err_msg
+        }), status_code
+
+    if result["message_ids"]:
+        broadcast_to_conversation_members(
+            socketio,
+            conversation_id,
+            "messages_read",
+            result,
+            exclude_user_id=current_user_id,
+        )
+
+    socketio.emit(
+        "unread_updated",
+        {
+            "conversation_id": conversation_id,
+            "unread_count": result["unread_count"],
+            "last_read_message_id": result["last_read_message_id"],
+            "last_read_at": result["read_at"],
+        },
+        to=user_room_name(current_user_id),
+    )
+
+    return jsonify({
+        "success": True,
+        "data": result
     }), 200
 
 
@@ -417,68 +513,31 @@ def edit_message(conversation_id, message_id):
             "message": "Invalid request data"
         }), 400
 
-    content = data.get("content")
-
-    if not isinstance(content, str) or not content.strip():
-        return jsonify({
-            "success": False,
-            "message": "Message content cannot be empty"
-        }), 400
-
-    content = content.strip()
-    if len(content) > MAX_MESSAGE_LENGTH:
-        return jsonify({
-            "success": False,
-            "message": f"Message cannot exceed {MAX_MESSAGE_LENGTH} characters"
-        }), 400
-
-    membership = ConversationMember.query.filter_by(
+    updated_data, err_msg, status_code = update_persisted_message(
         conversation_id=conversation_id,
-        user_id=current_user_id
-    ).first()
+        message_id=message_id,
+        current_user_id=current_user_id,
+        content=data.get("content"),
+    )
 
-    if not membership:
+    if err_msg:
         return jsonify({
             "success": False,
-            "message": "You are not a member of this conversation"
-        }), 403
+            "message": err_msg
+        }), status_code
 
-    message = Message.query.filter_by(
-        id=message_id,
-        conversation_id=conversation_id
-    ).first()
+    broadcast_to_conversation_members(
+        socketio,
+        conversation_id,
+        "message_updated",
+        updated_data,
+    )
 
-    if not message:
-        return jsonify({
-            "success": False,
-            "message": "Message not found"
-        }), 404
-
-    if message.sender_id != current_user_id:
-        return jsonify({
-            "success": False,
-            "message": "You can only edit your own messages"
-        }), 403
-
-    try:
-        message.content = content
-        message.updated_at = datetime.now(timezone.utc)
-
-        db.session.commit()
-
-        return jsonify({
-            "success": True,
-            "message": "Message updated successfully",
-            "data": _serialize_message(message)
-        }), 200
-
-    except Exception:
-        db.session.rollback()
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to update message"
-        }), 500
+    return jsonify({
+        "success": True,
+        "message": "Message updated successfully",
+        "data": updated_data
+    }), 200
 
 
 # ==========================================
@@ -496,50 +555,29 @@ def delete_message(conversation_id, message_id):
     if auth_err:
         return auth_err
 
-    membership = ConversationMember.query.filter_by(
+    deleted_payload, err_msg, status_code = delete_message_record(
         conversation_id=conversation_id,
-        user_id=current_user_id
-    ).first()
+        message_id=message_id,
+        current_user_id=current_user_id,
+    )
 
-    if not membership:
+    if err_msg:
         return jsonify({
             "success": False,
-            "message": "You are not a member of this conversation"
-        }), 403
+            "message": err_msg
+        }), status_code
 
-    message = Message.query.filter_by(
-        id=message_id,
-        conversation_id=conversation_id
-    ).first()
+    broadcast_to_conversation_members(
+        socketio,
+        conversation_id,
+        "message_deleted",
+        deleted_payload,
+    )
 
-    if not message:
-        return jsonify({
-            "success": False,
-            "message": "Message not found"
-        }), 404
-
-    if message.sender_id != current_user_id:
-        return jsonify({
-            "success": False,
-            "message": "You can only delete your own messages"
-        }), 403
-
-    try:
-        db.session.delete(message)
-        db.session.commit()
-
-        return jsonify({
-            "success": True,
-            "message": "Message deleted successfully"
-        }), 200
-
-    except Exception:
-        db.session.rollback()
-
-        return jsonify({
-            "success": False,
-            "message": "Failed to delete message"
-        }), 500
+    return jsonify({
+        "success": True,
+        "message": "Message deleted successfully"
+    }), 200
 
 
 # ==========================================

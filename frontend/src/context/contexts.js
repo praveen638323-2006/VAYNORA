@@ -13,3 +13,16 @@ export const ToastContext = createContext({
   error: () => {},
   info: () => {},
 });
+
+export const SocketContext = createContext({
+  socket: null,
+  connectionStatus: "disconnected",
+  socketError: null,
+  joinConversation: async () => ({ success: false, message: "Socket not initialized." }),
+  leaveConversation: async () => ({ success: false, message: "Socket not initialized." }),
+  sendMessageRealtime: async () => ({ success: false, disconnected: true }),
+  editMessageRealtime: async () => ({ success: false, disconnected: true }),
+  deleteMessageRealtime: async () => ({ success: false, disconnected: true }),
+  emitTyping: () => {},
+  markConversationReadRealtime: async () => ({ success: false, disconnected: true }),
+});

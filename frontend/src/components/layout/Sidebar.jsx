@@ -19,7 +19,24 @@ const NAV_ITEMS = [
   { id: "knowledge", label: "Knowledge Space", mobileLabel: "Space", icon: Network, showOnMobile: false },
 ];
 
-function Sidebar({ activeNav, onSelectNav, user, onLogout }) {
+const CONNECTION_LABELS = {
+  connected: "Realtime connected",
+  reconnecting: "Reconnecting...",
+  connecting: "Connecting...",
+  error: "Connection error",
+  disconnected: "Disconnected",
+};
+
+function Sidebar({
+  activeNav,
+  onSelectNav,
+  user,
+  onLogout,
+  connectionStatus = "disconnected",
+}) {
+  const statusLabel =
+    CONNECTION_LABELS[connectionStatus] || CONNECTION_LABELS.disconnected;
+
   return (
     <aside className="vn-sidebar" aria-label="Primary navigation">
       <div className="vn-sidebar-top">
@@ -70,6 +87,15 @@ function Sidebar({ activeNav, onSelectNav, user, onLogout }) {
       </div>
 
       <div className="vn-sidebar-bottom">
+        <div
+          className={`vn-socket-status vn-socket-status--${connectionStatus}`}
+          title={statusLabel}
+          aria-live="polite"
+        >
+          <span className="vn-socket-dot" aria-hidden="true" />
+          <span className="vn-nav-label-full">{statusLabel}</span>
+        </div>
+
         <button
           type="button"
           className={`vn-nav-item ${activeNav === "settings" ? "active" : ""}`}

@@ -10,7 +10,11 @@ import Avatar from "../ui/Avatar";
 import EmptyState from "../ui/EmptyState";
 import Button from "../ui/Button";
 import { SkeletonMessages } from "../ui/Skeleton";
-import { groupMessagesByDate } from "../../utils/chatHelpers";
+import {
+  formatLastSeen,
+  formatTypingLabel,
+  groupMessagesByDate,
+} from "../../utils/chatHelpers";
 import MessageBubble from "./MessageBubble";
 
 function ChatWindow({
@@ -18,6 +22,7 @@ function ChatWindow({
   currentUserId,
   messages,
   messagesLoading,
+  typingUsers = [],
   messageInput,
   onMessageInputChange,
   onSendMessage,
@@ -60,6 +65,18 @@ function ChatWindow({
     );
   }
 
+  const isPersonalOnline =
+    selectedChat.type === "personal" &&
+    Boolean(selectedChat.otherUser?.is_online);
+  const subtitle =
+    selectedChat.type === "group"
+      ? `Group · ${selectedChat.participants?.length || 0} members`
+      : formatLastSeen(
+          selectedChat.otherUser?.is_online,
+          selectedChat.otherUser?.last_seen_at
+        );
+  const typingLabel = formatTypingLabel(typingUsers);
+
   return (
     <main className="vn-chat-panel" aria-label="Active conversation">
       <header className="vn-chat-header">
@@ -73,18 +90,25 @@ function ChatWindow({
             <ArrowLeft size={19} />
           </button>
 
-          <Avatar
-            name={selectedChat.name}
-            src={selectedChat.otherUser?.profile_picture}
-            size={40}
-          />
+          <div className="vn-avatar-wrap">
+            <Avatar
+              name={selectedChat.name}
+              src={selectedChat.otherUser?.profile_picture}
+              size={40}
+            />
+            {isPersonalOnline && (
+              <span
+                className="vn-presence-dot online"
+                aria-label="Online"
+                title="Online"
+              />
+            )}
+          </div>
 
           <div className="vn-chat-contact-meta">
             <h2>{selectedChat.name}</h2>
-            <small>
-              {selectedChat.type === "group"
-                ? `Group · ${selectedChat.participants?.length || 0} members`
-                : selectedChat.otherUser?.email || "Personal conversation"}
+            <small className={isPersonalOnline ? "vn-status-online-text" : ""}>
+              {subtitle}
             </small>
           </div>
         </div>
@@ -93,11 +117,19 @@ function ChatWindow({
           <button
             type="button"
             className="vn-icon-btn"
-            aria-label={showDetails ? "Hide conversation details" : "Show conversation details"}
+            aria-label={
+              showDetails
+                ? "Hide conversation details"
+                : "Show conversation details"
+            }
             title={showDetails ? "Hide details" : "Show details"}
             onClick={onToggleDetails}
           >
-            {showDetails ? <PanelRightClose size={18} /> : <PanelRightOpen size={18} />}
+            {showDetails ? (
+              <PanelRightClose size={18} />
+            ) : (
+              <PanelRightOpen size={18} />
+            )}
           </button>
         </div>
       </header>
@@ -129,7 +161,7 @@ function ChatWindow({
               <div className="vn-message-stack">
                 {group.items.map((item) => (
                   <MessageBubble
-                    key={item.id}
+                    key={item.id ?? item.client_message_id}
                     item={item}
                     isMine={Number(item.sender_id) === Number(currentUserId)}
                     isGroup={selectedChat.type === "group"}
@@ -148,6 +180,17 @@ function ChatWindow({
           ))
         )}
       </div>
+
+      {typingLabel && (
+        <div className="vn-typing-indicator" aria-live="polite">
+          <span className="vn-typing-dots" aria-hidden="true">
+            <span />
+            <span />
+            <span />
+          </span>
+          <span>{typingLabel}</span>
+        </div>
+      )}
 
       <form className="vn-composer" onSubmit={onSendMessage}>
         <input

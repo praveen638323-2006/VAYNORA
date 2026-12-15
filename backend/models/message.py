@@ -7,6 +7,12 @@ class Message(db.Model):
 
     __table_args__ = (
         db.Index("ix_messages_conv_created_id", "conversation_id", "created_at", "id"),
+        db.UniqueConstraint(
+            "conversation_id",
+            "sender_id",
+            "client_message_id",
+            name="uq_messages_client_id",
+        ),
     )
 
     id = db.Column(db.Integer, primary_key=True)
@@ -30,6 +36,11 @@ class Message(db.Model):
         db.String(20),
         nullable=False,
         default="text"
+    )
+
+    client_message_id = db.Column(
+        db.String(64),
+        nullable=True
     )
 
     created_at = db.Column(

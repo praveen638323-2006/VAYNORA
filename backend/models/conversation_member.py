@@ -48,6 +48,17 @@ class ConversationMember(db.Model):
         nullable=False
     )
 
+    # Read Cursor
+    last_read_message_id = db.Column(
+        db.Integer,
+        nullable=True
+    )
+
+    last_read_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True
+    )
+
     # Relationships
     conversation = db.relationship(
         "Conversation",

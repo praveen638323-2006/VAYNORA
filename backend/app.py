@@ -5,9 +5,10 @@ from sqlalchemy import text
 
 from config import Config
 from extensions import db, migrate, jwt, socketio
-from models import User, Conversation, ConversationMember, Message  # noqa: F401
+from models import User, Conversation, ConversationMember, Message, MessageReceipt  # noqa: F401
 from routes.auth import auth_bp
 from routes.conversations import conversations_bp
+from sockets import register_socket_events
 
 
 def _register_jwt_handlers():
@@ -97,8 +98,10 @@ def create_app(test_config=None):
 
     socketio.init_app(
         app,
-        cors_allowed_origins=cors_origins
+        cors_allowed_origins=cors_origins,
+        max_http_buffer_size=1024 * 1024,
     )
+    register_socket_events(socketio)
 
     @app.after_request
     def apply_security_headers(response):
