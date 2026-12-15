@@ -1,10 +1,21 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="midnight-violet">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>frontend</title>
+    <title>VAYNORA — Beyond Every Connection.</title>
+    <script>
+      (function () {
+        try {
+          var valid = ["midnight-violet", "ocean-blue", "emerald-dark", "warm-light"];
+          var saved = localStorage.getItem("vaynora_theme");
+          if (saved && valid.indexOf(saved) !== -1) {
+            document.documentElement.setAttribute("data-theme", saved);
+          }
+        } catch (_e) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -1,7 +1,11 @@
 import { useState } from "react";
+import { Eye, EyeOff, ArrowRight } from "lucide-react";
 import API from "../../api";
+import { useToast } from "../../hooks/useToast";
 
 function Register({ onLogin }) {
+  const toast = useToast();
+
   const [formData, setFormData] = useState({
     full_name: "",
     email: "",
@@ -9,30 +13,35 @@ function Register({ onLogin }) {
     confirmPassword: "",
   });
 
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   const handleChange = (e) => {
-    setFormData({
-      ...formData,
+    setFormData((prev) => ({
+      ...prev,
       [e.target.name]: e.target.value,
-    });
+    }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-
     setError("");
     setSuccess("");
 
+    if (!formData.full_name.trim() || !formData.email.trim()) {
+      setError("Full name and email are required.");
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
-      setError("Passwords do not match");
+      setError("Passwords do not match.");
       return;
     }
 
     if (formData.password.length < 8) {
-      setError("Password must contain at least 8 characters");
+      setError("Password must contain at least 8 characters.");
       return;
     }
 
@@ -40,12 +49,14 @@ function Register({ onLogin }) {
       setLoading(true);
 
       const response = await API.post("/auth/register", {
-        full_name: formData.full_name,
-        email: formData.email,
+        full_name: formData.full_name.trim(),
+        email: formData.email.trim().toLowerCase(),
         password: formData.password,
       });
 
-      setSuccess(response.data.message);
+      const msg = response.data.message || "Account created successfully.";
+      setSuccess(msg);
+      toast.success("Account created! You can now sign in.");
 
       setFormData({
         full_name: "",
@@ -53,10 +64,9 @@ function Register({ onLogin }) {
         password: "",
         confirmPassword: "",
       });
-
     } catch (err) {
       setError(
-        err.response?.data?.message || "Registration failed. Try again."
+        err.response?.data?.message || "Registration failed. Please try again."
       );
     } finally {
       setLoading(false);
@@ -64,60 +74,107 @@ function Register({ onLogin }) {
   };
 
   return (
-    <div>
-      <form onSubmit={handleSubmit}>
+    <div className="vn-auth-form-wrap">
+      <form onSubmit={handleSubmit} className="vn-auth-form" noValidate>
+        <div className="vn-auth-field">
+          <label htmlFor="reg-full-name">Full name</label>
+          <input
+            id="reg-full-name"
+            type="text"
+            name="full_name"
+            placeholder="Alex Morgan"
+            value={formData.full_name}
+            onChange={handleChange}
+            autoComplete="name"
+            maxLength={100}
+            required
+            className="vn-auth-input"
+          />
+        </div>
 
-        <input
-          type="text"
-          name="full_name"
-          placeholder="Full Name"
-          value={formData.full_name}
-          onChange={handleChange}
-          required
-        />
+        <div className="vn-auth-field">
+          <label htmlFor="reg-email">Email address</label>
+          <input
+            id="reg-email"
+            type="email"
+            name="email"
+            placeholder="you@example.com"
+            value={formData.email}
+            onChange={handleChange}
+            autoComplete="email"
+            maxLength={120}
+            required
+            className="vn-auth-input"
+          />
+        </div>
 
-        <input
-          type="email"
-          name="email"
-          placeholder="Email Address"
-          value={formData.email}
-          onChange={handleChange}
-          required
-        />
+        <div className="vn-auth-field">
+          <label htmlFor="reg-password">Password</label>
+          <div className="vn-auth-password-wrap">
+            <input
+              id="reg-password"
+              type={showPassword ? "text" : "password"}
+              name="password"
+              placeholder="Minimum 8 characters"
+              value={formData.password}
+              onChange={handleChange}
+              autoComplete="new-password"
+              minLength={8}
+              required
+              className="vn-auth-input vn-auth-input-password"
+            />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              className="vn-auth-toggle"
+              aria-label={showPassword ? "Hide password" : "Show password"}
+            >
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+            </button>
+          </div>
+        </div>
 
-        <input
-          type="password"
-          name="password"
-          placeholder="Password"
-          value={formData.password}
-          onChange={handleChange}
-          minLength={8}
-          required
-        />
+        <div className="vn-auth-field">
+          <label htmlFor="reg-confirm-password">Confirm password</label>
+          <input
+            id="reg-confirm-password"
+            type={showPassword ? "text" : "password"}
+            name="confirmPassword"
+            placeholder="Re-enter your password"
+            value={formData.confirmPassword}
+            onChange={handleChange}
+            autoComplete="new-password"
+            required
+            className="vn-auth-input"
+          />
+        </div>
 
-        <input
-          type="password"
-          name="confirmPassword"
-          placeholder="Confirm Password"
-          value={formData.confirmPassword}
-          onChange={handleChange}
-          required
-        />
+        {error && (
+          <p role="alert" className="vn-auth-alert vn-auth-alert--error">
+            {error}
+          </p>
+        )}
 
-        {error && <p style={{ color: "red" }}>{error}</p>}
+        {success && (
+          <p role="status" className="vn-auth-alert vn-auth-alert--success">
+            {success}
+          </p>
+        )}
 
-        {success && <p style={{ color: "green" }}>{success}</p>}
-
-        <button type="submit" disabled={loading}>
-          {loading ? "Creating Account..." : "Create Account"}
+        <button
+          type="submit"
+          disabled={loading}
+          className="vn-btn vn-btn-primary vn-auth-submit"
+        >
+          <span>{loading ? "Creating Account..." : "Create Account"}</span>
+          {!loading && <ArrowRight size={16} />}
         </button>
-
       </form>
 
-      <p>
+      <p className="vn-auth-switch">
         Already have an account?{" "}
-        <button type="button" onClick={onLogin}>
-          Login
+        <button type="button" onClick={onLogin} className="vn-auth-link">
+          Sign in
         </button>
       </p>
     </div>

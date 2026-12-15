@@ -1,9 +1,12 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { Eye, EyeOff, ArrowRight } from "lucide-react";
 import API from "../../api";
+import { useToast } from "../../hooks/useToast";
 
 function Login({ onRegister }) {
   const navigate = useNavigate();
+  const toast = useToast();
 
   const [showPassword, setShowPassword] = useState(false);
   const [email, setEmail] = useState("");
@@ -37,17 +40,16 @@ function Login({ onRegister }) {
       }
 
       const storage = rememberMe ? localStorage : sessionStorage;
-
       storage.setItem("access_token", access_token);
       storage.setItem("user", JSON.stringify(user));
 
+      toast.success(`Welcome back, ${user.full_name}.`);
       navigate("/dashboard");
-
     } catch (err) {
       setError(
         err.response?.data?.message ||
-        err.message ||
-        "Login failed. Please try again."
+          err.message ||
+          "Login failed. Please try again."
       );
     } finally {
       setLoading(false);
@@ -55,85 +57,57 @@ function Login({ onRegister }) {
   };
 
   return (
-    <div className="w-full max-w-md">
-      <div className="mb-8">
-        <p className="mb-3 text-sm font-semibold tracking-[0.2em] text-violet-400">
-          WELCOME BACK
-        </p>
-
-        <h1 className="text-4xl font-bold tracking-tight text-white">
-          Sign in to VAYNORA
-        </h1>
-
-        <p className="mt-3 text-sm text-gray-400">
-          Connect with your people. Pick up where you left off.
-        </p>
-      </div>
-
-      <form onSubmit={handleSubmit} className="space-y-5">
-        <div>
-          <label className="mb-2 block text-sm font-medium text-gray-300">
-            Email address
-          </label>
-
+    <div className="vn-auth-form-wrap">
+      <form onSubmit={handleSubmit} className="vn-auth-form" noValidate>
+        <div className="vn-auth-field">
+          <label htmlFor="login-email">Email address</label>
           <input
+            id="login-email"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="you@example.com"
             autoComplete="email"
             required
-            className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3.5 text-white outline-none transition placeholder:text-gray-500 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20"
+            className="vn-auth-input"
           />
         </div>
 
-        <div>
-          <div className="mb-2 flex items-center justify-between">
-            <label className="text-sm font-medium text-gray-300">
-              Password
-            </label>
-
-            <button
-              type="button"
-              className="text-xs font-medium text-violet-400 hover:text-violet-300"
-            >
-              Forgot password?
-            </button>
-          </div>
-
-          <div className="relative">
+        <div className="vn-auth-field">
+          <label htmlFor="login-password">Password</label>
+          <div className="vn-auth-password-wrap">
             <input
+              id="login-password"
               type={showPassword ? "text" : "password"}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Enter your password"
               autoComplete="current-password"
               required
-              className="w-full rounded-xl border border-white/10 bg-white/5 px-4 py-3.5 pr-20 text-white outline-none transition placeholder:text-gray-500 focus:border-violet-500 focus:ring-2 focus:ring-violet-500/20"
+              className="vn-auth-input vn-auth-input-password"
             />
-
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-xs text-violet-400"
+              onClick={() => setShowPassword((prev) => !prev)}
+              className="vn-auth-toggle"
+              aria-label={showPassword ? "Hide password" : "Show password"}
             >
-              {showPassword ? "Hide" : "Show"}
+              {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
             </button>
           </div>
         </div>
 
-        <label className="flex cursor-pointer items-center gap-3 text-sm text-gray-400">
+        <label className="vn-auth-checkbox">
           <input
             type="checkbox"
             checked={rememberMe}
             onChange={(e) => setRememberMe(e.target.checked)}
-            className="h-4 w-4 accent-violet-500"
           />
-          Remember me
+          <span>Keep me signed in on this device</span>
         </label>
 
         {error && (
-          <p role="alert" className="text-sm text-red-400">
+          <p role="alert" className="vn-auth-alert vn-auth-alert--error">
             {error}
           </p>
         )}
@@ -141,35 +115,17 @@ function Login({ onRegister }) {
         <button
           type="submit"
           disabled={loading}
-          className="w-full rounded-xl bg-violet-600 py-3.5 font-semibold text-white transition hover:bg-violet-500 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-60"
+          className="vn-btn vn-btn-primary vn-auth-submit"
         >
-          {loading ? "Signing in..." : "Sign In →"}
+          <span>{loading ? "Signing in..." : "Sign In"}</span>
+          {!loading && <ArrowRight size={16} />}
         </button>
       </form>
 
-      <div className="my-7 flex items-center gap-4">
-        <div className="h-px flex-1 bg-white/10" />
-        <span className="text-xs text-gray-500">OR CONTINUE WITH</span>
-        <div className="h-px flex-1 bg-white/10" />
-      </div>
-
-      <button
-        type="button"
-        className="flex w-full items-center justify-center gap-3 rounded-xl border border-white/10 bg-white/5 py-3.5 text-sm font-medium text-gray-200 transition hover:bg-white/10"
-        onClick={() => alert("Google authentication will be added later.")}
-      >
-        <span className="text-lg font-bold">G</span>
-        Continue with Google
-      </button>
-
-      <p className="mt-8 text-center text-sm text-gray-400">
-        Don't have an account?{" "}
-        <button
-          type="button"
-          onClick={onRegister}
-          className="font-semibold text-violet-400 hover:text-violet-300"
-        >
-          Create account
+      <p className="vn-auth-switch">
+        New to VAYNORA?{" "}
+        <button type="button" onClick={onRegister} className="vn-auth-link">
+          Create an account
         </button>
       </p>
     </div>

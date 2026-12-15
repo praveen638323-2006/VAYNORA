@@ -10,6 +10,9 @@ import {
 import AuthPage from "./pages/AuthPage";
 import Dashboard from "./pages/Dashboard";
 import API from "./api";
+import { ThemeProvider } from "./context/ThemeContext";
+import { ToastProvider } from "./context/ToastContext";
+import Button from "./components/ui/Button";
 
 import "./pages/Dashboard.css";
 
@@ -30,21 +33,15 @@ function ProtectedRoute({ children }) {
       try {
         // Verify token with Flask backend
         await API.get("/auth/me");
-
         setAuthStatus("authenticated");
-
       } catch (error) {
         if (error.response?.status === 401) {
-          // Token is invalid or expired
           localStorage.removeItem("access_token");
           localStorage.removeItem("user");
-
           sessionStorage.removeItem("access_token");
           sessionStorage.removeItem("user");
-
           setAuthStatus("unauthenticated");
         } else {
-          // Backend unavailable or another server error
           setAuthStatus("error");
         }
       }
@@ -55,23 +52,17 @@ function ProtectedRoute({ children }) {
 
   if (authStatus === "loading") {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <p>Verifying authentication...</p>
+      <div className="vn-status-screen">
+        <p>Verifying your VAYNORA session...</p>
       </div>
     );
   }
 
   if (authStatus === "error") {
     return (
-      <div className="min-h-screen flex flex-col items-center justify-center gap-4">
-        <p>Unable to verify your session.</p>
-
-        <button
-          onClick={() => window.location.reload()}
-          className="px-4 py-2 rounded-lg bg-blue-600 text-white"
-        >
-          Try Again
-        </button>
+      <div className="vn-status-screen">
+        <p>Unable to verify your session. Please check that the server is running.</p>
+        <Button onClick={() => window.location.reload()}>Try Again</Button>
       </div>
     );
   }
@@ -83,28 +74,26 @@ function ProtectedRoute({ children }) {
 
 function App() {
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route
-          path="/"
-          element={<AuthPage />}
-        />
+    <ThemeProvider>
+      <ToastProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<AuthPage />} />
 
-        <Route
-          path="/dashboard"
-          element={
-            <ProtectedRoute>
-              <Dashboard />
-            </ProtectedRoute>
-          }
-        />
+            <Route
+              path="/dashboard"
+              element={
+                <ProtectedRoute>
+                  <Dashboard />
+                </ProtectedRoute>
+              }
+            />
 
-        <Route
-          path="*"
-          element={<Navigate to="/" replace />}
-        />
-      </Routes>
-    </BrowserRouter>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </BrowserRouter>
+      </ToastProvider>
+    </ThemeProvider>
   );
 }
 
