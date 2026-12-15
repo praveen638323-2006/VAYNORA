@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
 import {
@@ -138,23 +138,16 @@ const [addingMembers, setAddingMembers] = useState([]);
     navigate("/", { replace: true });
   };
 
-  // GET OTHER PARTICIPANT
-
-  const getOtherParticipant = (conversation) => {
-    if (!conversation || !user) return null;
-
-    return (
-      conversation.participants?.find(
-        (participant) => participant.id !== user.id
-      ) || null
-    );
-  };
-
   // CONVERSATION DISPLAY DATA
 
   const formattedConversations = useMemo(() => {
     return conversations.map((conversation) => {
-      const otherUser = getOtherParticipant(conversation);
+      const otherUser =
+        user && conversation
+          ? conversation.participants?.find(
+              (participant) => participant.id !== user.id
+            ) || null
+          : null;
 
       const name =
         conversation.conversation_type === "group"
@@ -239,16 +232,62 @@ const [addingMembers, setAddingMembers] = useState([]);
   }, [activeChat]);
   // LOAD GROUP MEMBERS
 
-useEffect(() => {
-  if (
-    selectedChat?.type === "group" &&
-    selectedChat.conversation_id
-  ) {
-    loadGroupMembers(selectedChat.conversation_id);
-  } else {
-    setGroupMembers([]);
-  }
-}, [activeChat]);
+  const loadGroupMembers = useCallback(async (conversationId) => {
+    try {
+      setMembersLoading(true);
+
+      const response = await API.get(
+        `/conversations/${conversationId}/members`
+      );
+
+      setGroupMembers(response.data.members || []);
+    } catch (err) {
+      console.error("Group members error:", err);
+      setGroupMembers([]);
+    } finally {
+      setMembersLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (
+      selectedChat?.type !== "group" ||
+      !selectedChat.conversation_id
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+
+    const fetchGroupMembers = async () => {
+      try {
+        setMembersLoading(true);
+
+        const response = await API.get(
+          `/conversations/${selectedChat.conversation_id}/members`
+        );
+
+        if (!cancelled) {
+          setGroupMembers(response.data.members || []);
+        }
+      } catch (err) {
+        console.error("Group members error:", err);
+        if (!cancelled) {
+          setGroupMembers([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setMembersLoading(false);
+        }
+      }
+    };
+
+    fetchGroupMembers();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedChat?.type, selectedChat?.conversation_id]);
   const currentMessages = messagesByChat[activeChat] || [];
 
 
@@ -555,27 +594,6 @@ const createGroup = async (e) => {
     );
   } finally {
     setGroupLoading(false);
-  }
-};
-
-
-// LOAD GROUP MEMBERS
-
-const loadGroupMembers = async (conversationId) => {
-  try {
-    setMembersLoading(true);
-
-    const response = await API.get(
-      `/conversations/${conversationId}/members`
-    );
-
-    setGroupMembers(response.data.members || []);
-
-  } catch (err) {
-    console.error("Group members error:", err);
-    setGroupMembers([]);
-  } finally {
-    setMembersLoading(false);
   }
 };
 

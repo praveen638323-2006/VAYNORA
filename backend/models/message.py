@@ -5,6 +5,10 @@ from extensions import db
 class Message(db.Model):
     __tablename__ = "messages"
 
+    __table_args__ = (
+        db.Index("ix_messages_conv_created_id", "conversation_id", "created_at", "id"),
+    )
+
     id = db.Column(db.Integer, primary_key=True)
 
     conversation_id = db.Column(
@@ -16,7 +20,8 @@ class Message(db.Model):
     sender_id = db.Column(
         db.Integer,
         db.ForeignKey("users.id"),
-        nullable=False
+        nullable=False,
+        index=True
     )
 
     content = db.Column(db.Text, nullable=False)
@@ -34,9 +39,9 @@ class Message(db.Model):
     )
 
     updated_at = db.Column(
-    db.DateTime(timezone=True),
-    nullable=True
-)
+        db.DateTime(timezone=True),
+        nullable=True
+    )
 
     conversation = db.relationship(
         "Conversation",

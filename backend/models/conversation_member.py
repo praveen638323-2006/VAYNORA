@@ -12,9 +12,8 @@ class ConversationMember(db.Model):
             "user_id",
             name="uq_conversation_member"
         ),
+        db.Index("ix_conversation_members_user_conv", "user_id", "conversation_id"),
     )
-
-    id = db.Column(db.Integer, primary_key=True)
 
     # Primary Key
     id = db.Column(

@@ -1,3 +1,4 @@
+import re
 from flask import Blueprint, request, jsonify
 from sqlalchemy import select
 from flask_jwt_extended import (
@@ -10,6 +11,34 @@ from extensions import db
 from models import User
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/api/auth")
+
+_EMAIL_REGEX = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _get_current_user():
+    """Resolve the JWT identity into an active User instance."""
+    try:
+        user_id = int(get_jwt_identity())
+    except (ValueError, TypeError):
+        return None, (jsonify({
+            "success": False,
+            "message": "Invalid authentication token"
+        }), 401)
+
+    user = db.session.get(User, user_id)
+    if not user:
+        return None, (jsonify({
+            "success": False,
+            "message": "User not found"
+        }), 404)
+
+    if not user.is_active:
+        return None, (jsonify({
+            "success": False,
+            "message": "Account is inactive"
+        }), 403)
+
+    return user, None
 
 
 # USER REGISTRATION
@@ -51,10 +80,22 @@ def register():
             "message": "Name or email is too long"
         }), 400
 
+    if not _EMAIL_REGEX.match(email):
+        return jsonify({
+            "success": False,
+            "message": "Please provide a valid email address"
+        }), 400
+
     if len(password) < 8:
         return jsonify({
             "success": False,
             "message": "Password must contain at least 8 characters"
+        }), 400
+
+    if len(password) > 128:
+        return jsonify({
+            "success": False,
+            "message": "Password is too long"
         }), 400
 
     existing_user = db.session.execute(
@@ -163,14 +204,9 @@ def login():
 @jwt_required()
 def get_profile():
 
-    user_id = get_jwt_identity()
-    user = db.session.get(User, int(user_id))
-
-    if not user:
-        return jsonify({
-            "success": False,
-            "message": "User not found"
-        }), 404
+    user, err = _get_current_user()
+    if err:
+        return err
 
     return jsonify({
         "success": True,
@@ -219,14 +255,9 @@ def update_profile():
             "message": "Full name cannot exceed 100 characters"
         }), 400
 
-    user_id = get_jwt_identity()
-    user = db.session.get(User, int(user_id))
-
-    if not user:
-        return jsonify({
-            "success": False,
-            "message": "User not found"
-        }), 404
+    user, err = _get_current_user()
+    if err:
+        return err
 
     try:
         user.full_name = full_name

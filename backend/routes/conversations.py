@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
+from sqlalchemy.orm import selectinload
 
 from extensions import db
 from models import Conversation, ConversationMember, User, Message
@@ -13,6 +14,65 @@ conversations_bp = Blueprint(
     url_prefix="/api/conversations"
 )
 
+MAX_MESSAGE_LENGTH = 10000
+
+
+def _get_json_dict():
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return None
+    return data
+
+
+def _get_active_user_id():
+    """Validate the JWT caller exists and is active."""
+    try:
+        user_id = int(get_jwt_identity())
+    except (ValueError, TypeError):
+        return None, (jsonify({
+            "success": False,
+            "message": "Invalid authentication token"
+        }), 401)
+
+    user = db.session.get(User, user_id)
+    if not user or not user.is_active:
+        return None, (jsonify({
+            "success": False,
+            "message": "User account is unavailable or inactive"
+        }), 403)
+
+    return user_id, None
+
+
+def _parse_int_id(value):
+    if isinstance(value, bool):
+        raise ValueError("Boolean is not a valid ID")
+    return int(value)
+
+
+def _escape_like(value):
+    return (
+        value
+        .replace("\\", "\\\\")
+        .replace("%", "\\%")
+        .replace("_", "\\_")
+    )
+
+
+def _serialize_message(message, include_sender_name=False):
+    payload = {
+        "id": message.id,
+        "conversation_id": message.conversation_id,
+        "sender_id": message.sender_id,
+        "content": message.content,
+        "message_type": message.message_type,
+        "created_at": message.created_at.isoformat(),
+        "updated_at": message.updated_at.isoformat() if message.updated_at else None,
+    }
+    if include_sender_name:
+        payload["sender_name"] = message.sender.full_name if message.sender else None
+    return payload
+
 
 # ==========================================
 # CREATE PERSONAL CONVERSATION
@@ -22,19 +82,27 @@ conversations_bp = Blueprint(
 @jwt_required()
 def create_personal_conversation():
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
-    data = request.get_json() or {}
+    data = _get_json_dict()
+    if data is None:
+        return jsonify({
+            "success": False,
+            "message": "Invalid request data"
+        }), 400
+
     receiver_id = data.get("receiver_id")
 
-    if not receiver_id:
+    if receiver_id is None or receiver_id == "":
         return jsonify({
             "success": False,
             "message": "receiver_id is required"
         }), 400
 
     try:
-        receiver_id = int(receiver_id)
+        receiver_id = _parse_int_id(receiver_id)
     except (ValueError, TypeError):
         return jsonify({
             "success": False,
@@ -55,7 +123,7 @@ def create_personal_conversation():
             "message": "User not found or inactive"
         }), 404
 
-    # Check existing personal conversation
+    # Check existing personal conversation containing exactly these two users
     existing_conversation = (
         db.session.query(Conversation)
         .join(ConversationMember)
@@ -127,13 +195,18 @@ def create_personal_conversation():
 @jwt_required()
 def get_conversations():
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
     conversations = (
         db.session.query(Conversation)
         .join(
             ConversationMember,
             Conversation.id == ConversationMember.conversation_id
+        )
+        .options(
+            selectinload(Conversation.members).selectinload(ConversationMember.user)
         )
         .filter(
             ConversationMember.user_id == current_user_id
@@ -145,21 +218,10 @@ def get_conversations():
     result = []
 
     for conversation in conversations:
-
-        members = (
-            db.session.query(ConversationMember)
-            .filter_by(
-                conversation_id=conversation.id
-            )
-            .all()
-        )
-
         participants = []
 
-        for member in members:
-
-            user = db.session.get(User, member.user_id)
-
+        for member in conversation.members:
+            user = member.user
             if user:
                 participants.append({
                     "id": user.id,
@@ -194,9 +256,17 @@ def get_conversations():
 @jwt_required()
 def send_message(conversation_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
-    data = request.get_json() or {}
+    data = _get_json_dict()
+    if data is None:
+        return jsonify({
+            "success": False,
+            "message": "Invalid request data"
+        }), 400
+
     content = data.get("content")
 
     # Validate message content
@@ -207,6 +277,11 @@ def send_message(conversation_id):
         }), 400
 
     content = content.strip()
+    if len(content) > MAX_MESSAGE_LENGTH:
+        return jsonify({
+            "success": False,
+            "message": f"Message cannot exceed {MAX_MESSAGE_LENGTH} characters"
+        }), 400
 
     # Check conversation exists
     conversation = db.session.get(
@@ -246,14 +321,7 @@ def send_message(conversation_id):
         return jsonify({
             "success": True,
             "message": "Message sent successfully",
-            "data": {
-                "id": message.id,
-                "conversation_id": message.conversation_id,
-                "sender_id": message.sender_id,
-                "content": message.content,
-                "message_type": message.message_type,
-                "created_at": message.created_at.isoformat()
-            }
+            "data": _serialize_message(message)
         }), 201
 
     except Exception:
@@ -276,7 +344,9 @@ def send_message(conversation_id):
 @jwt_required()
 def get_messages(conversation_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
     conversation = db.session.get(
         Conversation,
@@ -303,6 +373,7 @@ def get_messages(conversation_id):
 
     messages = (
         Message.query
+        .options(selectinload(Message.sender))
         .filter_by(conversation_id=conversation_id)
         .order_by(
             Message.created_at.asc(),
@@ -311,24 +382,10 @@ def get_messages(conversation_id):
         .all()
     )
 
-    message_list = []
-
-    for message in messages:
-
-        sender = db.session.get(
-            User,
-            message.sender_id
-        )
-
-        message_list.append({
-            "id": message.id,
-            "conversation_id": message.conversation_id,
-            "sender_id": message.sender_id,
-            "sender_name": sender.full_name if sender else None,
-            "content": message.content,
-            "message_type": message.message_type,
-            "created_at": message.created_at.isoformat()
-        })
+    message_list = [
+        _serialize_message(message, include_sender_name=True)
+        for message in messages
+    ]
 
     return jsonify({
         "success": True,
@@ -349,9 +406,17 @@ def get_messages(conversation_id):
 @jwt_required()
 def edit_message(conversation_id, message_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
-    data = request.get_json() or {}
+    data = _get_json_dict()
+    if data is None:
+        return jsonify({
+            "success": False,
+            "message": "Invalid request data"
+        }), 400
+
     content = data.get("content")
 
     if not isinstance(content, str) or not content.strip():
@@ -359,6 +424,24 @@ def edit_message(conversation_id, message_id):
             "success": False,
             "message": "Message content cannot be empty"
         }), 400
+
+    content = content.strip()
+    if len(content) > MAX_MESSAGE_LENGTH:
+        return jsonify({
+            "success": False,
+            "message": f"Message cannot exceed {MAX_MESSAGE_LENGTH} characters"
+        }), 400
+
+    membership = ConversationMember.query.filter_by(
+        conversation_id=conversation_id,
+        user_id=current_user_id
+    ).first()
+
+    if not membership:
+        return jsonify({
+            "success": False,
+            "message": "You are not a member of this conversation"
+        }), 403
 
     message = Message.query.filter_by(
         id=message_id,
@@ -377,20 +460,25 @@ def edit_message(conversation_id, message_id):
             "message": "You can only edit your own messages"
         }), 403
 
-    message.content = content.strip()
-    message.updated_at = datetime.now(timezone.utc)
+    try:
+        message.content = content
+        message.updated_at = datetime.now(timezone.utc)
 
-    db.session.commit()
+        db.session.commit()
 
-    return jsonify({
-        "success": True,
-        "message": "Message updated successfully",
-        "data": {
-            "id": message.id,
-            "content": message.content,
-            "updated_at": message.updated_at.isoformat()
-        }
-    }), 200
+        return jsonify({
+            "success": True,
+            "message": "Message updated successfully",
+            "data": _serialize_message(message)
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "success": False,
+            "message": "Failed to update message"
+        }), 500
 
 
 # ==========================================
@@ -404,7 +492,20 @@ def edit_message(conversation_id, message_id):
 @jwt_required()
 def delete_message(conversation_id, message_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
+
+    membership = ConversationMember.query.filter_by(
+        conversation_id=conversation_id,
+        user_id=current_user_id
+    ).first()
+
+    if not membership:
+        return jsonify({
+            "success": False,
+            "message": "You are not a member of this conversation"
+        }), 403
 
     message = Message.query.filter_by(
         id=message_id,
@@ -423,35 +524,50 @@ def delete_message(conversation_id, message_id):
             "message": "You can only delete your own messages"
         }), 403
 
-    db.session.delete(message)
-    db.session.commit()
+    try:
+        db.session.delete(message)
+        db.session.commit()
 
-    return jsonify({
-        "success": True,
-        "message": "Message deleted successfully"
-    }), 200
+        return jsonify({
+            "success": True,
+            "message": "Message deleted successfully"
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+
+        return jsonify({
+            "success": False,
+            "message": "Failed to delete message"
+        }), 500
 
 
+# ==========================================
 # SEARCH CONTACTS
+# ==========================================
 
 @conversations_bp.route("/contacts", methods=["GET"])
 @jwt_required()
 def search_contacts():
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
     search_query = request.args.get("q", "").strip()
 
     query = User.query.filter(
         User.id != current_user_id,
-        User.is_active == True
+        User.is_active.is_(True)
     )
 
     if search_query:
+        escaped = _escape_like(search_query)
+        pattern = f"%{escaped}%"
         query = query.filter(
             db.or_(
-                User.full_name.ilike(f"%{search_query}%"),
-                User.email.ilike(f"%{search_query}%")
+                User.full_name.ilike(pattern, escape="\\"),
+                User.email.ilike(pattern, escape="\\")
             )
         )
 
@@ -482,18 +598,27 @@ def search_contacts():
 @jwt_required()
 def create_group():
 
-    current_user_id = int(get_jwt_identity())
-    data = request.get_json() or {}
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
-    name = data.get("name", "").strip()
+    data = _get_json_dict()
+    if data is None:
+        return jsonify({
+            "success": False,
+            "message": "Invalid request data"
+        }), 400
+
+    name = data.get("name")
     member_ids = data.get("member_ids", [])
 
-    # Validate group name
-    if not name:
+    if not isinstance(name, str) or not name.strip():
         return jsonify({
             "success": False,
             "message": "Group name is required"
         }), 400
+
+    name = name.strip()
 
     if len(name) > 80:
         return jsonify({
@@ -509,7 +634,7 @@ def create_group():
         }), 400
 
     try:
-        member_ids = list(set(int(uid) for uid in member_ids))
+        member_ids = list(set(_parse_int_id(uid) for uid in member_ids))
     except (ValueError, TypeError):
         return jsonify({
             "success": False,
@@ -600,7 +725,9 @@ def create_group():
 @jwt_required()
 def get_group_members(conversation_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
     group = db.session.get(Conversation, conversation_id)
 
@@ -622,14 +749,17 @@ def get_group_members(conversation_id):
             "message": "You are not a group member"
         }), 403
 
-    members = ConversationMember.query.filter_by(
-        conversation_id=conversation_id
-    ).all()
+    members = (
+        ConversationMember.query
+        .options(selectinload(ConversationMember.user))
+        .filter_by(conversation_id=conversation_id)
+        .all()
+    )
 
     result = []
 
     for member in members:
-        user = db.session.get(User, member.user_id)
+        user = member.user
 
         if user:
             result.append({
@@ -660,8 +790,16 @@ def get_group_members(conversation_id):
 @jwt_required()
 def add_group_members(conversation_id):
 
-    current_user_id = int(get_jwt_identity())
-    data = request.get_json() or {}
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
+
+    data = _get_json_dict()
+    if data is None:
+        return jsonify({
+            "success": False,
+            "message": "Invalid request data"
+        }), 400
 
     member_ids = data.get("member_ids", [])
 
@@ -672,7 +810,7 @@ def add_group_members(conversation_id):
         }), 400
 
     try:
-        member_ids = list(set(int(uid) for uid in member_ids))
+        member_ids = list(set(_parse_int_id(uid) for uid in member_ids))
     except (ValueError, TypeError):
         return jsonify({
             "success": False,
@@ -770,7 +908,9 @@ def add_group_members(conversation_id):
 @jwt_required()
 def remove_group_member(conversation_id, user_id):
 
-    current_user_id = int(get_jwt_identity())
+    current_user_id, auth_err = _get_active_user_id()
+    if auth_err:
+        return auth_err
 
     group = db.session.get(Conversation, conversation_id)
 
