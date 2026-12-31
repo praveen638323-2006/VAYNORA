@@ -4,9 +4,13 @@ import {
   clearOutbox,
   computeRetryDelayMs,
   enqueueOutboxItem,
+  enqueueOutboxItemEncrypted,
+  outboxKeyStorageKey,
   outboxStorageKey,
   readOutbox,
+  readOutboxEncrypted,
   removeOutboxItem,
+  removeOutboxItemEncrypted,
 } from "../src/utils/outboxStorage.js";
 
 function createMemoryStorage() {
@@ -60,4 +64,58 @@ test("readOutbox handles corrupted storage safely and computeRetryDelayMs backs 
   assert.equal(computeRetryDelayMs(2), 4000);
   assert.equal(computeRetryDelayMs(4), 16000);
   assert.equal(computeRetryDelayMs(99), 16000);
+});
+
+test("encrypted offline outbox stores AES-256-GCM ciphertext, isolates accounts, and wipes key on logout", async () => {
+  const localStore = createMemoryStorage();
+  const sessionStore = createMemoryStorage();
+
+  await enqueueOutboxItemEncrypted(
+    11,
+    { conversationId: 55, content: "Top secret offline draft", clientMessageId: "enc-1" },
+    localStore,
+    sessionStore
+  );
+
+  const rawStored = localStore.getItem(outboxStorageKey(11));
+  assert.ok(rawStored);
+  assert.equal(rawStored.includes("Top secret offline draft"), false);
+
+  const envelope = JSON.parse(rawStored);
+  assert.equal(envelope.v, 2);
+  assert.equal(envelope.alg, "AES-256-GCM");
+  assert.ok(sessionStore.getItem(outboxKeyStorageKey(11)));
+
+  // Authorized user + matching session key decrypts cleanly
+  const items = await readOutboxEncrypted(11, localStore, sessionStore);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].content, "Top secret offline draft");
+
+  // Other user cannot decrypt or read user 11's outbox
+  assert.deepEqual(await readOutboxEncrypted(22, localStore, sessionStore), []);
+
+  // Tampered ciphertext fails closed
+  const tampered = { ...envelope, ciphertext: "AAAA" + envelope.ciphertext.slice(4) };
+  localStore.setItem(outboxStorageKey(11), JSON.stringify(tampered));
+  assert.deepEqual(await readOutboxEncrypted(11, localStore, sessionStore), []);
+
+  // Restore valid item then remove + clear on logout
+  await enqueueOutboxItemEncrypted(
+    11,
+    { conversationId: 55, content: "Retry payload", clientMessageId: "enc-2" },
+    localStore,
+    sessionStore
+  );
+  await removeOutboxItemEncrypted(11, "enc-2", localStore, sessionStore);
+  assert.equal((await readOutboxEncrypted(11, localStore, sessionStore)).length, 0);
+
+  await enqueueOutboxItemEncrypted(
+    11,
+    { conversationId: 55, content: "Logout wipe check", clientMessageId: "enc-3" },
+    localStore,
+    sessionStore
+  );
+  clearOutbox(11, localStore, sessionStore);
+  assert.equal(localStore.getItem(outboxStorageKey(11)), null);
+  assert.equal(sessionStore.getItem(outboxKeyStorageKey(11)), null);
 });

@@ -20,6 +20,7 @@ from services.presence_service import (  # noqa: E402
     clear_all_presence,
     is_user_online,
 )
+from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 
 class ReliabilityTestCase(unittest.TestCase):
@@ -36,6 +37,7 @@ class ReliabilityTestCase(unittest.TestCase):
                 "connect_args": {"check_same_thread": False},
                 "poolclass": StaticPool,
             },
+            **ephemeral_encryption_config(),
         })
         self.http_client = self.app.test_client()
 
@@ -174,6 +176,7 @@ class ReliabilityTestCase(unittest.TestCase):
                 "connect_args": {"check_same_thread": False, "timeout": 15},
                 "poolclass": NullPool,
             },
+            **ephemeral_encryption_config(),
         })
         try:
             with conc_app.app_context():

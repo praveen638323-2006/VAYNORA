@@ -12,6 +12,7 @@ from app import create_app  # noqa: E402
 from extensions import db, socketio  # noqa: E402
 from models import Message  # noqa: E402
 from services.presence_service import clear_all_presence  # noqa: E402
+from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 
 class RealtimeMessagingTestCase(unittest.TestCase):
@@ -28,6 +29,7 @@ class RealtimeMessagingTestCase(unittest.TestCase):
                 "connect_args": {"check_same_thread": False},
                 "poolclass": StaticPool,
             },
+            **ephemeral_encryption_config(),
         })
         self.http_client = self.app.test_client()
 

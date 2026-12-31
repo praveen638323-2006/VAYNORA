@@ -11,7 +11,8 @@ if BACKEND_DIR not in sys.path:
 from app import create_app  # noqa: E402
 from extensions import db, socketio  # noqa: E402
 from models import User  # noqa: E402
-from services.presence_service import _connected_sids, clear_all_presence  # noqa: E402
+from services.presence_service import get_online_user_ids, clear_all_presence  # noqa: E402
+from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 
 class SocketIOFoundationTestCase(unittest.TestCase):
@@ -28,6 +29,7 @@ class SocketIOFoundationTestCase(unittest.TestCase):
                 "connect_args": {"check_same_thread": False},
                 "poolclass": StaticPool,
             },
+            **ephemeral_encryption_config(),
         })
         self.http_client = self.app.test_client()
 
@@ -97,14 +99,16 @@ class SocketIOFoundationTestCase(unittest.TestCase):
         self.assertEqual(len(connected_events_b), 1)
         self.assertEqual(connected_events_b[0]["args"][0]["user"]["id"], user_b["id"])
 
-        self.assertEqual(len(_connected_sids), 2)
+        self.assertIn(user_a["id"], get_online_user_ids())
+        self.assertIn(user_b["id"], get_online_user_ids())
 
         client_a.disconnect()
         self.assertFalse(client_a.is_connected())
-        self.assertEqual(len(_connected_sids), 1)
+        self.assertNotIn(user_a["id"], get_online_user_ids())
+        self.assertIn(user_b["id"], get_online_user_ids())
 
         client_b.disconnect()
-        self.assertEqual(len(_connected_sids), 0)
+        self.assertNotIn(user_b["id"], get_online_user_ids())
 
     def test_room_join_leave_and_unauthorized_access_prevention(self):
         token_a, user_a = self._register_and_login("Alice", "alice@vaynora.test")

@@ -14,6 +14,7 @@ from app import create_app  # noqa: E402
 from config import Config  # noqa: E402
 from extensions import db  # noqa: E402
 from models import User  # noqa: E402
+from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 
 class ConfigSecurityTestCase(unittest.TestCase):
@@ -59,6 +60,7 @@ class VaynoraApiBaselineTestCase(unittest.TestCase):
                 "connect_args": {"check_same_thread": False},
                 "poolclass": StaticPool,
             },
+            **ephemeral_encryption_config(),
         })
         self.client = self.app.test_client()
 
