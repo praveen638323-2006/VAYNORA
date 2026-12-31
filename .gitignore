@@ -29,3 +29,19 @@ npm-debug.log*
 .idea/
 .DS_Store
 Thumbs.db
+
+# Certificates and private keys
+*.pem
+*.key
+*.p12
+*.pfx
+serviceAccount*.json
+
+# Local backups and database dumps
+*.bak
+*.dump
+*.sql
+
+# Uploads and backup directories
+uploads/
+backups/
