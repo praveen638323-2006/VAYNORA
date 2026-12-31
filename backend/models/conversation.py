@@ -34,6 +34,14 @@ class Conversation(db.Model):
         index=True
     )
 
+    # Business Workspace Scope (NULL = personal/group chat)
+    workspace_id = db.Column(
+        db.Integer,
+        db.ForeignKey("workspaces.id", ondelete="CASCADE", name="fk_conversations_workspace_id"),
+        nullable=True,
+        index=True
+    )
+
     # Conversation Creation Date
     created_at = db.Column(
         db.DateTime(timezone=True),
@@ -47,6 +55,45 @@ class Conversation(db.Model):
         db.DateTime(timezone=True),
         nullable=True,
         index=True
+    )
+
+    # Disappearing Messages TTL in seconds (NULL/0 = Off)
+    disappearing_seconds = db.Column(
+        db.Integer,
+        nullable=True,
+        default=None
+    )
+
+    # Group Management metadata & permissions (nullable/safe defaults for existing rows)
+    description = db.Column(
+        db.Text,
+        nullable=True
+    )
+
+    avatar_url = db.Column(
+        db.String(500),
+        nullable=True
+    )
+
+    send_messages_policy = db.Column(
+        db.String(20),
+        nullable=False,
+        default="all",
+        server_default="all"
+    )
+
+    edit_info_policy = db.Column(
+        db.String(20),
+        nullable=False,
+        default="admins",
+        server_default="admins"
+    )
+
+    invite_policy = db.Column(
+        db.String(20),
+        nullable=False,
+        default="admins",
+        server_default="admins"
     )
 
     # Relationships
@@ -65,6 +112,11 @@ class Conversation(db.Model):
     creator = db.relationship(
         "User",
         foreign_keys=[created_by]
+    )
+
+    workspace = db.relationship(
+        "Workspace",
+        back_populates="conversations"
     )
 
     def __repr__(self):

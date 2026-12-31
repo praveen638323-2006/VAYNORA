@@ -1,17 +1,24 @@
 from datetime import datetime, timezone
+import json
+import logging
 import threading
 import time
+from uuid import uuid4
 
 from extensions import db
 from models import ConversationMember, User
+from services.redis_service import get_redis_client, key_name
 
-# Thread-safe in-memory session, typing, and rate-limit state (single-process)
+logger = logging.getLogger("vaynora.presence")
+
+SESSION_TTL_SECONDS = 3600
+TYPING_TTL_SECONDS = 15
+
+# Fallback single-process in-memory state (used ONLY when REDIS_URL is not configured)
 _state_lock = threading.RLock()
 _connected_sids = {}
 _user_sids = {}
-# Ephemeral typing state: (conversation_id, user_id) -> set of SIDs (no DB writes)
 _typing_sids = {}
-# Sliding-window timestamps: (user_id, bucket) -> list[float]
 _rate_buckets = {}
 
 
@@ -19,7 +26,40 @@ def user_room_name(user_id):
     return f"user:{user_id}"
 
 
+def _sid_key(sid):
+    return key_name("presence", "sid", sid)
+
+
+def _user_sids_key(user_id):
+    return key_name("presence", "user", int(user_id), "sids")
+
+
+def _online_users_key():
+    return key_name("presence", "online_users")
+
+
+def _typing_key(conversation_id, user_id):
+    return key_name("typing", int(conversation_id), int(user_id))
+
+
+def _rate_key(user_id, bucket):
+    return key_name("ratelimit", "sock", int(user_id), str(bucket))
+
+
 def clear_all_presence():
+    client = get_redis_client()
+    if client is not None:
+        try:
+            for pattern in (
+                key_name("presence", "*"),
+                key_name("typing", "*"),
+                key_name("ratelimit", "sock", "*"),
+            ):
+                keys = list(client.scan_iter(match=pattern, count=200))
+                if keys:
+                    client.delete(*keys)
+        except Exception as exc:
+            logger.warning("Redis clear_all_presence failed (%s)", type(exc).__name__)
     with _state_lock:
         _connected_sids.clear()
         _user_sids.clear()
@@ -28,23 +68,88 @@ def clear_all_presence():
 
 
 def get_connected_user(sid):
+    client = get_redis_client()
+    if client is not None:
+        try:
+            raw = client.get(_sid_key(sid))
+            if raw:
+                return json.loads(raw)
+        except Exception as exc:
+            logger.warning("Redis get_connected_user failed (%s)", type(exc).__name__)
     with _state_lock:
         entry = _connected_sids.get(sid)
         return dict(entry) if entry else None
 
 
+def _prune_stale_sids_redis(client, user_id):
+    """Remove expired SID references so crashed workers never leave phantom online state."""
+    ukey = _user_sids_key(user_id)
+    sids = client.smembers(ukey)
+    stale = []
+    for s in sids:
+        if not client.exists(_sid_key(s)):
+            stale.append(s)
+    if stale:
+        client.srem(ukey, *stale)
+    remaining = client.scard(ukey)
+    if remaining == 0:
+        client.srem(_online_users_key(), str(int(user_id)))
+    return remaining
+
+
 def is_user_online(user_id):
+    uid = int(user_id)
+    client = get_redis_client()
+    if client is not None:
+        try:
+            return _prune_stale_sids_redis(client, uid) > 0
+        except Exception as exc:
+            logger.warning("Redis is_user_online failed (%s)", type(exc).__name__)
     with _state_lock:
-        return bool(_user_sids.get(int(user_id)))
+        return bool(_user_sids.get(uid))
 
 
 def get_online_user_ids():
+    client = get_redis_client()
+    if client is not None:
+        try:
+            raw_ids = client.smembers(_online_users_key())
+            active = set()
+            for raw_uid in raw_ids:
+                uid = int(raw_uid)
+                if _prune_stale_sids_redis(client, uid) > 0:
+                    active.add(uid)
+            return active
+        except Exception as exc:
+            logger.warning("Redis get_online_user_ids failed (%s)", type(exc).__name__)
     with _state_lock:
         return {uid for uid, sids in _user_sids.items() if sids}
 
 
 def check_socket_rate_limit(user_id, bucket, max_events, window_seconds):
-    """Return True if the event is within rate limits, False if throttled."""
+    """Shared sliding-window rate limiter across all Flask workers."""
+    client = get_redis_client()
+    if client is not None:
+        now = time.time()
+        cutoff = now - float(window_seconds)
+        rkey = _rate_key(user_id, bucket)
+        member = f"{now:.6f}:{uuid4().hex[:8]}"
+        try:
+            pipe = client.pipeline(transaction=True)
+            pipe.zremrangebyscore(rkey, "-inf", cutoff)
+            pipe.zcard(rkey)
+            _removed, current_count = pipe.execute()
+            if int(current_count) >= int(max_events):
+                return False
+            pipe = client.pipeline(transaction=True)
+            pipe.zadd(rkey, {member: now})
+            pipe.expire(rkey, max(5, int(window_seconds) + 5))
+            pipe.execute()
+            return True
+        except Exception as exc:
+            logger.warning("Redis check_socket_rate_limit failed (%s)", type(exc).__name__)
+            return True
+
     now = time.monotonic()
     cutoff = now - window_seconds
     key = (int(user_id), str(bucket))
@@ -65,14 +170,32 @@ def check_socket_rate_limit(user_id, bucket, max_events, window_seconds):
         return True
 
 
-def register_session(sid, user):
+def register_session(sid, user, auth_sid=None, auth_jti=None):
     """Register a socket session and return True if the user transitioned online."""
+    payload = {
+        "user_id": int(user.id),
+        "full_name": user.full_name,
+        "email": user.email,
+        "auth_sid": auth_sid,
+        "auth_jti": auth_jti,
+    }
+    client = get_redis_client()
+    if client is not None:
+        try:
+            ukey = _user_sids_key(user.id)
+            was_online = _prune_stale_sids_redis(client, user.id) > 0
+            pipe = client.pipeline(transaction=True)
+            pipe.setex(_sid_key(sid), SESSION_TTL_SECONDS, json.dumps(payload))
+            pipe.sadd(ukey, sid)
+            pipe.expire(ukey, SESSION_TTL_SECONDS * 2)
+            pipe.sadd(_online_users_key(), str(int(user.id)))
+            pipe.execute()
+            return not was_online
+        except Exception as exc:
+            logger.warning("Redis register_session failed (%s)", type(exc).__name__)
+
     with _state_lock:
-        _connected_sids[sid] = {
-            "user_id": user.id,
-            "full_name": user.full_name,
-            "email": user.email,
-        }
+        _connected_sids[sid] = payload
         sids = _user_sids.setdefault(user.id, set())
         was_online = len(sids) > 0
         sids.add(sid)
@@ -80,6 +203,22 @@ def register_session(sid, user):
 
 
 def set_typing_session(sid, conversation_id, user_id, is_typing):
+    """Shared ephemeral typing state with automatic short TTL expiration."""
+    client = get_redis_client()
+    if client is not None:
+        try:
+            tkey = _typing_key(conversation_id, user_id)
+            if is_typing:
+                pipe = client.pipeline(transaction=True)
+                pipe.sadd(tkey, sid)
+                pipe.expire(tkey, TYPING_TTL_SECONDS)
+                pipe.execute()
+                return True
+            client.srem(tkey, sid)
+            return client.scard(tkey) > 0
+        except Exception as exc:
+            logger.warning("Redis set_typing_session failed (%s)", type(exc).__name__)
+
     key = (int(conversation_id), int(user_id))
     with _state_lock:
         if is_typing:
@@ -100,37 +239,70 @@ def unregister_session(sid):
     Remove a socket session and clean up ephemeral typing/rate-limit state.
     Returns (user_id, became_offline, last_seen_at_iso, stopped_typing_conv_ids).
     """
-    with _state_lock:
-        session_user = _connected_sids.pop(sid, None)
-        if not session_user:
-            return None, False, None, []
+    user_id = None
+    became_offline = False
+    stopped_typing_convs = []
+    handled_by_redis = False
 
-        user_id = session_user["user_id"]
-        stopped_typing_convs = []
+    client = get_redis_client()
+    if client is not None:
+        try:
+            raw = client.get(_sid_key(sid))
+            if raw:
+                session_user = json.loads(raw)
+                user_id = int(session_user["user_id"])
+                client.delete(_sid_key(sid))
 
-        for key in list(_typing_sids.keys()):
-            conv_id, uid = key
-            if uid == user_id:
-                sids = _typing_sids[key]
-                if sid in sids:
-                    sids.discard(sid)
-                    if not sids:
-                        _typing_sids.pop(key, None)
-                        stopped_typing_convs.append(conv_id)
+                # Clear any typing indicators held by this SID
+                for tkey in client.scan_iter(match=key_name("typing", "*", user_id), count=100):
+                    if client.srem(tkey, sid) and client.scard(tkey) == 0:
+                        client.delete(tkey)
+                        parts = tkey.split(":")
+                        if len(parts) >= 3:
+                            try:
+                                stopped_typing_convs.append(int(parts[-2]))
+                            except ValueError:
+                                pass
 
-        user_sid_set = _user_sids.get(user_id)
-        if user_sid_set:
-            user_sid_set.discard(sid)
-            if not user_sid_set:
-                _user_sids.pop(user_id, None)
+                ukey = _user_sids_key(user_id)
+                client.srem(ukey, sid)
+                remaining = _prune_stale_sids_redis(client, user_id)
+                became_offline = remaining == 0
+                handled_by_redis = True
+        except Exception as exc:
+            logger.warning("Redis unregister_session failed (%s)", type(exc).__name__)
 
-        became_offline = not bool(_user_sids.get(user_id))
-        if became_offline:
-            for rate_key in [k for k in _rate_buckets if k[0] == user_id]:
-                _rate_buckets.pop(rate_key, None)
+    if not handled_by_redis:
+        with _state_lock:
+            session_user = _connected_sids.pop(sid, None)
+            if not session_user:
+                return None, False, None, []
+
+            user_id = session_user["user_id"]
+
+            for key in list(_typing_sids.keys()):
+                conv_id, uid = key
+                if uid == user_id:
+                    sids = _typing_sids[key]
+                    if sid in sids:
+                        sids.discard(sid)
+                        if not sids:
+                            _typing_sids.pop(key, None)
+                            stopped_typing_convs.append(conv_id)
+
+            user_sid_set = _user_sids.get(user_id)
+            if user_sid_set:
+                user_sid_set.discard(sid)
+                if not user_sid_set:
+                    _user_sids.pop(user_id, None)
+
+            became_offline = not bool(_user_sids.get(user_id))
+            if became_offline:
+                for rate_key in [k for k in _rate_buckets if k[0] == user_id]:
+                    _rate_buckets.pop(rate_key, None)
 
     last_seen_at_iso = None
-    if became_offline:
+    if became_offline and user_id is not None:
         user = db.session.get(User, user_id)
         if user:
             now = datetime.now(timezone.utc)

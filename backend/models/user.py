@@ -38,6 +38,11 @@ class User(db.Model):
         nullable=True
     )
 
+    bio = db.Column(
+        db.String(280),
+        nullable=True
+    )
+
     # Account Status
     is_active = db.Column(
         db.Boolean,
@@ -52,10 +57,36 @@ class User(db.Model):
         nullable=False
     )
 
+    # Account Type & Business Access
+    account_type = db.Column(
+        db.String(20),
+        default="personal",
+        server_default="personal",
+        nullable=False
+    )
+
+    business_profile_enabled_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True
+    )
+
     # Presence Last-Seen Timestamp
     last_seen_at = db.Column(
         db.DateTime(timezone=True),
         nullable=True
+    )
+
+    # Relationships
+    owned_workspaces = db.relationship(
+        "Workspace",
+        foreign_keys="Workspace.owner_id",
+        back_populates="owner"
+    )
+
+    workspace_memberships = db.relationship(
+        "WorkspaceMember",
+        back_populates="user",
+        cascade="all, delete-orphan"
     )
 
     # Password Hashing
@@ -71,3 +102,20 @@ class User(db.Model):
 
     def __repr__(self):
         return f"<User {self.email}>"
+
+
+
+        # Firebase Phone Authentication
+    phone_number = db.Column(
+        db.String(20),
+        unique=True,
+        nullable=True,
+        index=True
+    )
+
+    firebase_uid = db.Column(
+        db.String(128),
+        unique=True,
+        nullable=True,
+        index=True
+    )

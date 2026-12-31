@@ -1,13 +1,90 @@
 import os
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from sqlalchemy import text
 
 from config import Config
 from extensions import db, migrate, jwt, socketio
-from models import User, Conversation, ConversationMember, Message, MessageReceipt  # noqa: F401
+from models import (  # noqa: F401
+    User,
+    Workspace,
+    WorkspaceMember,
+    WorkspaceInvitation,
+    WorkspaceActivity,
+    WorkspaceConversationState,
+    WorkspaceInternalNote,
+    WorkspaceApproval,
+    WorkspaceApprovalHistory,
+    Conversation,
+    ConversationMember,
+    Message,
+    MessageReceipt,
+    MessageHidden,
+    MessageReminder,
+    Task,
+    KnowledgeCollection,
+    KnowledgeItem,
+    KnowledgeTag,
+    BlockedUser,
+    ArchiveCategory,
+    ArchiveConversationMeta,
+    ArchiveEvent,
+    ArchiveVaultSecurity,
+    ArchiveVaultSession,
+    GroupAuditLog,
+    GroupInvitation,
+    GroupReport,
+    PersonalChatSecurity,
+    PersonalChatSession,
+    WorkspaceCustomer,
+    WorkspaceTag,
+    WorkspaceConversationTag,
+    WorkspaceResponseTemplate,
+    WorkspaceSlaPolicy,
+    Moment,
+    MomentView,
+    MomentReaction,
+    MomentPrivacy,
+    MusicProvider,
+    MusicTrackMetadata,
+    MusicSyncHistory,
+    UserFavoriteTrack,
+)
 from routes.auth import auth_bp
+from routes.moments import moments_bp
+from routes.music import music_bp
+from routes.games import games_bp
 from routes.conversations import conversations_bp
+from routes.knowledge import knowledge_bp
+from routes.blocks import blocks_bp
+from routes.archive_vault import archive_vault_bp
+from routes.group_management import group_mgmt_bp
+from routes.lock_vault import lock_vault_bp
+from routes.personal_chat_security import personal_chat_security_bp
+from routes.vault_security import vault_security_bp
+from routes.tasks import tasks_bp
+from routes.workspaces import workspaces_bp
+from routes.workspace_ops import workspace_ops_bp
+from routes.workspace_crm import workspace_crm_bp
+from routes.workspace_templates import workspace_templates_bp
+from routes.workspace_analytics import workspace_analytics_bp
+from services.auth_security_service import is_jwt_revoked
+from services.key_manager import validate_key_configuration
+from services.moment_cleanup_service import start_moment_cleanup_scheduler
+from services.redis_service import (
+    build_socketio_redis_url,
+    check_redis_health,
+    init_redis,
+    sanitize_redis_url,
+    validate_redis_url,
+)
+from services.transport_security import (
+    apply_transport_security_headers,
+    build_sqlalchemy_engine_options,
+    configure_proxy_fix,
+    enforce_https_request,
+    validate_cors_origins,
+)
 from sockets import register_socket_events
 
 
@@ -33,6 +110,17 @@ def _register_jwt_handlers():
         return jsonify({
             "success": False,
             "message": "Authentication required."
+        }), 401
+
+    @jwt.token_in_blocklist_loader
+    def check_if_token_revoked(_jwt_header, jwt_payload):
+        return is_jwt_revoked(jwt_payload)
+
+    @jwt.revoked_token_loader
+    def revoked_token_callback(_jwt_header, _jwt_payload):
+        return jsonify({
+            "success": False,
+            "message": "Session has been revoked. Please sign in again."
         }), 401
 
 
@@ -69,22 +157,59 @@ def create_app(test_config=None):
     app.config.from_object(Config)
     if test_config:
         app.config.update(test_config)
+        if app.config.get("IS_PRODUCTION"):
+            production_defaults = {
+                "ENFORCE_HTTPS": True,
+                "ENFORCE_WSS": True,
+                "SOCKET_REQUIRE_ORIGIN": True,
+                "SESSION_COOKIE_SECURE": True,
+                "REMEMBER_COOKIE_SECURE": True,
+                "JWT_COOKIE_SECURE": True,
+                "PREFERRED_URL_SCHEME": "https",
+            }
+            for key, default_val in production_defaults.items():
+                if key not in test_config:
+                    app.config[key] = default_val
 
     Config.validate_production(app.config)
+    validate_key_configuration(app.config)
+
+    cors_origins = validate_cors_origins(
+        app.config.get("CORS_ORIGINS", ["http://localhost:5173"]),
+        is_production=bool(app.config.get("IS_PRODUCTION")),
+    )
+    app.config["CORS_ORIGINS"] = cors_origins
+    app.config["SQLALCHEMY_ENGINE_OPTIONS"] = build_sqlalchemy_engine_options(app.config)
 
     # Register blueprints
     app.register_blueprint(auth_bp)
     app.register_blueprint(conversations_bp)
+    app.register_blueprint(workspaces_bp)
+    app.register_blueprint(workspace_ops_bp)
+    app.register_blueprint(workspace_crm_bp)
+    app.register_blueprint(workspace_templates_bp)
+    app.register_blueprint(workspace_analytics_bp)
+    app.register_blueprint(tasks_bp)
+    app.register_blueprint(knowledge_bp)
+    app.register_blueprint(blocks_bp)
+    app.register_blueprint(archive_vault_bp)
+    app.register_blueprint(vault_security_bp)
+    app.register_blueprint(group_mgmt_bp)
+    app.register_blueprint(lock_vault_bp)
+    app.register_blueprint(personal_chat_security_bp)
+    app.register_blueprint(moments_bp)
+    app.register_blueprint(music_bp)
+    app.register_blueprint(games_bp)
 
     # Enable frontend communication
-    cors_origins = app.config.get("CORS_ORIGINS", ["http://localhost:5173"])
     CORS(
         app,
         resources={
             r"/api/*": {
                 "origins": cors_origins,
                 "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                "allow_headers": ["Content-Type", "Authorization"],
+                "allow_headers": ["Content-Type", "Authorization", "X-CSRF-Token", "X-Vault-Token", "X-Personal-Chat-Token"],
+                "supports_credentials": True,
             }
         }
     )
@@ -96,18 +221,76 @@ def create_app(test_config=None):
     _register_jwt_handlers()
     _register_error_handlers(app)
 
+    init_redis(app.config)
+    raw_redis_url = (app.config.get("REDIS_URL") or "").strip()
+    valid_redis, _redis_err = validate_redis_url(raw_redis_url)
+    use_queue = (
+        bool(raw_redis_url and valid_redis)
+        and (
+            not app.config.get("TESTING")
+            or bool(app.config.get("SOCKETIO_TEST_MESSAGE_QUEUE"))
+        )
+    )
+    message_queue_url = build_socketio_redis_url(app.config) if use_queue else None
+    if message_queue_url:
+        app.logger.info(
+            "Configuring Flask-SocketIO Redis message queue at %s",
+            sanitize_redis_url(message_queue_url),
+        )
+
     socketio.init_app(
         app,
         cors_allowed_origins=cors_origins,
         max_http_buffer_size=1024 * 1024,
+        cookie=None,
+        message_queue=message_queue_url,
+        channel=app.config.get("REDIS_KEY_PREFIX", "vaynora"),
     )
+    if not use_queue and getattr(socketio, "server", None) is not None:
+        # Ensure module-level create_app() in .env does not leave a RedisManager
+        # attached during in-process unittest socketio.test_client() runs.
+        from socketio import Manager as _InProcessManager
+        socketio.server.manager = _InProcessManager()
+        socketio.server.manager.set_server(socketio.server)
+        socketio.server.manager.initialize()
     register_socket_events(socketio)
+
+    # Wrap Flask + Socket.IO middleware together so ProxyFix sets HTTPS scheme for both
+    configure_proxy_fix(app)
+
+    @app.before_request
+    def enforce_https_in_production():
+        return enforce_https_request(app.config)
 
     @app.after_request
     def apply_security_headers(response):
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response = apply_transport_security_headers(response, app.config)
+        # Lightweight zero-dependency gzip compression for JSON/text API payloads >= 1 KB
+        try:
+            accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
+            if (
+                "gzip" in accept_enc
+                and not response.direct_passthrough
+                and response.status_code not in (204, 206, 304)
+                and "Content-Encoding" not in response.headers
+                and response.mimetype in (
+                    "application/json",
+                    "text/plain",
+                    "text/css",
+                    "application/javascript",
+                )
+            ):
+                data = response.get_data()
+                if len(data) >= 1024:
+                    import gzip
+                    compressed = gzip.compress(data, compresslevel=6)
+                    if len(compressed) < len(data):
+                        response.set_data(compressed)
+                        response.headers["Content-Encoding"] = "gzip"
+                        response.headers["Content-Length"] = str(len(compressed))
+                        response.headers.add("Vary", "Accept-Encoding")
+        except Exception:
+            pass
         return response
 
     # Home route
@@ -145,6 +328,16 @@ def create_app(test_config=None):
                 "message": "Database connection failed."
             }), 500
 
+    @app.route("/api/health/redis")
+    def redis_health():
+        status = check_redis_health()
+        http_code = 503 if status["configured"] and not status["available"] else 200
+        return jsonify({
+            "success": http_code == 200,
+            **status,
+        }), http_code
+
+    start_moment_cleanup_scheduler(app)
     return app
 
 

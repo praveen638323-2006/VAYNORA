@@ -59,6 +59,46 @@ class ConversationMember(db.Model):
         nullable=True
     )
 
+    # Per-user notification mute preference
+    is_muted = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.false()
+    )
+
+    # Per-user conversation archive preference
+    is_archived = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.false()
+    )
+
+    archived_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True
+    )
+
+    # Per-user Unified Lock Vault individual chat lock
+    is_locked = db.Column(
+        db.Boolean,
+        nullable=False,
+        default=False,
+        server_default=db.false()
+    )
+
+    locked_at = db.Column(
+        db.DateTime(timezone=True),
+        nullable=True
+    )
+
+    # Per-user, per-conversation chat background preference (JSON)
+    chat_background_json = db.Column(
+        db.Text,
+        nullable=True
+    )
+
     # Relationships
     conversation = db.relationship(
         "Conversation",
