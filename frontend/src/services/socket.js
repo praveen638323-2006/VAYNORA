@@ -1,11 +1,14 @@
 import { io } from "socket.io-client";
+import {
+  isSecureTransportUrl,
+  resolveSocketUrl as resolveConfiguredSocketUrl,
+} from "../utils/transport.js";
 
-export function resolveSocketUrl(env = import.meta.env) {
-  if (env?.VITE_SOCKET_URL) {
-    return env.VITE_SOCKET_URL.replace(/\/+$/, "");
-  }
-  const apiUrl = env?.VITE_API_URL || "http://127.0.0.1:5000/api";
-  return apiUrl.replace(/\/api\/?$/, "").replace(/\/+$/, "");
+export function resolveSocketUrl(
+  env = import.meta.env,
+  locationObj = globalThis?.location
+) {
+  return resolveConfiguredSocketUrl(env, locationObj);
 }
 
 export function getStoredAccessToken() {
@@ -22,10 +25,12 @@ export function getStoredAccessToken() {
 
 export function createSocketClient(token, options = {}) {
   const url = options.url || resolveSocketUrl();
+  const secure = isSecureTransportUrl(url);
 
   return io(url, {
     auth: { token },
     autoConnect: false,
+    secure,
     transports: ["websocket", "polling"],
     reconnection: true,
     reconnectionAttempts: Infinity,

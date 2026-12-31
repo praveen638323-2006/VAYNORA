@@ -32,6 +32,8 @@ export function formatConversation(conversation, currentUserId, presenceByUser =
     type: conversation.conversation_type,
     otherUser: resolvedOther,
     unread_count: Number(conversation.unread_count || 0),
+    is_archived: Boolean(conversation.is_archived),
+    archived_at: conversation.archived_at ?? null,
   };
 }
 

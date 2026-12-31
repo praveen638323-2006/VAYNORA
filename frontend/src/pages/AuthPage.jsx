@@ -1,22 +1,107 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import ChatHeroIllustration from "../components/auth/ChatHeroIllustration";
 import Login from "../components/auth/Login";
+import NewYear2027Overlay from "../components/auth/NewYear2027Overlay";
 import Register from "../components/auth/Register";
+import VaynoraMascot from "../components/auth/VaynoraMascot";
 import ThemeSwitcher from "../components/ui/ThemeSwitcher";
+import {
+  hasSeenSeasonGreeting,
+  markSeasonGreetingSeen,
+  resolveActiveSeason,
+} from "../utils/seasonalBranding";
+import "../components/auth/SeasonalLoginBranding.css";
+
+const PARTICLE_SLOTS = [
+  { left: "6%", delay: "0s", dur: "9s" },
+  { left: "18%", delay: "1.4s", dur: "11s" },
+  { left: "34%", delay: "2.8s", dur: "8.5s" },
+  { left: "52%", delay: "0.9s", dur: "10.5s" },
+  { left: "68%", delay: "3.2s", dur: "9.5s" },
+  { left: "82%", delay: "1.8s", dur: "11.5s" },
+  { left: "92%", delay: "4.0s", dur: "9.2s" },
+];
 
 function AuthPage() {
   const [activePage, setActivePage] = useState("login");
 
+  const activeSeason = useMemo(() => {
+    const search =
+      typeof window !== "undefined" ? window.location.search || "" : "";
+    return resolveActiveSeason(new Date(), search);
+  }, []);
+
+  const isLoginSeasonActive = activePage === "login" && Boolean(activeSeason);
+
+  const [showCelebration, setShowCelebration] = useState(() => {
+    if (!activeSeason?.hasHeroOverlay) return false;
+    return !hasSeenSeasonGreeting(activeSeason.periodKey);
+  });
+
+  const handleDismissCelebration = () => {
+    if (activeSeason?.periodKey) {
+      markSeasonGreetingSeen(activeSeason.periodKey);
+    }
+    setShowCelebration(false);
+  };
+
+  const seasonStyle = isLoginSeasonActive
+    ? {
+        "--season-primary": activeSeason.primaryColor,
+        "--season-secondary": activeSeason.secondaryColor,
+        "--season-glow": activeSeason.accentGlow,
+      }
+    : undefined;
+
   return (
-    <main className="vaynora-auth">
+    <main
+      className={`vaynora-auth${isLoginSeasonActive ? " vn-season-active" : ""}`}
+      data-season={isLoginSeasonActive ? activeSeason.id : undefined}
+      style={seasonStyle}
+    >
       {/* Subtle Ambient Accent */}
       <div className="background-glow glow-primary" aria-hidden="true" />
       <div className="background-glow glow-cyan" aria-hidden="true" />
 
+      {/* Login-Page-Only Seasonal Particles */}
+      {isLoginSeasonActive && (
+        <div className="vn-season-particles" aria-hidden="true">
+          {PARTICLE_SLOTS.map((slot, idx) => (
+            <span
+              key={idx}
+              className="vn-season-particle"
+              style={{
+                left: slot.left,
+                animationDelay: slot.delay,
+                animationDuration: slot.dur,
+              }}
+            >
+              {activeSeason.decorations[idx % activeSeason.decorations.length]}
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Login-Page-Only New Year 2027 Celebration Overlay (once per user) */}
+      {isLoginSeasonActive && showCelebration && (
+        <NewYear2027Overlay
+          season={activeSeason}
+          onDismiss={handleDismissCelebration}
+        />
+      )}
+
       {/* Header */}
       <header className="site-header">
         <a href="/" className="brand-logo">
-          <span className="brand-mark">V</span>
+          <span className="brand-mark">
+            {isLoginSeasonActive ? activeSeason.logoMark : "V"}
+          </span>
           <span>VAYNORA</span>
+          {isLoginSeasonActive && (
+            <span className="vn-season-logo-sub">
+              {activeSeason.logoSubtext}
+            </span>
+          )}
         </a>
 
         <div className="header-center">
@@ -40,6 +125,17 @@ function AuthPage() {
 
           <div className="visual-content">
             <div className="hero-copy">
+              {activePage === "login" && (
+                <VaynoraMascot season={activeSeason} />
+              )}
+
+              {isLoginSeasonActive && (
+                <div className="vn-season-banner">
+                  <span>{activeSeason.decorations[0]}</span>
+                  <span>{activeSeason.badge}</span>
+                </div>
+              )}
+
               <p className="hero-kicker">
                 <span /> COMMUNICATION WITHOUT BOUNDARIES
               </p>
@@ -63,43 +159,9 @@ function AuthPage() {
               </div>
             </div>
 
-            {/* Subtle Network Artwork */}
-            <div className="network-art" aria-hidden="true">
-              <svg className="network-svg" viewBox="0 0 500 500" fill="none">
-                <g stroke="var(--brand-soft)" strokeWidth="1.2" opacity="0.35">
-                  <path d="M250 250 L100 100" />
-                  <path d="M250 250 L400 105" />
-                  <path d="M250 250 L420 340" />
-                  <path d="M250 250 L90 380" />
-                  <path d="M100 100 L400 105" />
-                  <path d="M90 380 L420 340" />
-                  <path d="M100 100 L90 380" />
-                  <path d="M400 105 L420 340" />
-                </g>
-
-                <circle cx="250" cy="250" r="205" stroke="var(--brand-primary)" strokeOpacity="0.18" />
-                <circle cx="250" cy="250" r="150" stroke="var(--accent-cyan)" strokeOpacity="0.22" strokeDasharray="4 9" />
-                <circle cx="250" cy="250" r="70" fill="var(--bg-surface)" stroke="var(--brand-soft)" strokeOpacity="0.55" />
-
-                <text
-                  x="250"
-                  y="266"
-                  textAnchor="middle"
-                  fill="var(--text-primary)"
-                  fontSize="46"
-                  fontWeight="700"
-                  fontFamily="Space Grotesk, sans-serif"
-                >
-                  V
-                </text>
-
-                <g fill="var(--brand-soft)">
-                  <circle cx="100" cy="100" r="6" />
-                  <circle cx="400" cy="105" r="6" />
-                  <circle cx="420" cy="340" r="6" />
-                  <circle cx="90" cy="380" r="6" />
-                </g>
-              </svg>
+            {/* Animated Chat-Related Hero Illustration */}
+            <div className="network-art">
+              <ChatHeroIllustration />
             </div>
           </div>
 

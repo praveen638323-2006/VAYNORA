@@ -31,6 +31,8 @@
 
   --accent-cyan: #22d3ee;
   --accent-cyan-subtle: rgba(34, 211, 238, 0.14);
+  --accent-gold: #f5c451;
+  --accent-purple: #8b5cf6;
 
   --bubble-sent-bg: #6d4aff;
   --bubble-sent-border: rgba(167, 139, 250, 0.35);
@@ -84,6 +86,8 @@
 
   --accent-cyan: #22d3ee;
   --accent-cyan-subtle: rgba(34, 211, 238, 0.14);
+  --accent-gold: #f5c451;
+  --accent-purple: #8b5cf6;
 
   --bubble-sent-bg: #2563eb;
   --bubble-sent-border: rgba(96, 165, 250, 0.38);
@@ -132,6 +136,8 @@
 
   --accent-cyan: #22d3ee;
   --accent-cyan-subtle: rgba(34, 211, 238, 0.14);
+  --accent-gold: #f5c451;
+  --accent-purple: #8b5cf6;
 
   --bubble-sent-bg: #059669;
   --bubble-sent-border: rgba(52, 211, 153, 0.38);
@@ -639,4 +645,375 @@ body {
   .vn-theme-card {
     transition: none;
   }
+}
+
+/* =========================================
+   VAYNORA — PREMIUM THEME POLISH
+   Append at the end of theme.css
+========================================= */
+
+:root {
+  color-scheme: dark;
+  --vn-ui-transition: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="warm-light"] {
+  color-scheme: light;
+}
+
+/* Smooth theme switching */
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  transition:
+    background-color 260ms ease,
+    color 260ms ease;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Premium focus visibility */
+:where(button, input, textarea, select, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--brand-primary);
+  outline-offset: 3px;
+}
+
+/* Avatar polish */
+.vn-avatar {
+  overflow: hidden;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-elevated);
+  color: var(--text-primary);
+  font-weight: 700;
+  transition:
+    transform var(--vn-ui-transition),
+    border-color var(--vn-ui-transition);
+}
+
+.vn-avatar:hover {
+  border-color: var(--brand-primary);
+}
+
+.vn-avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* Buttons */
+.vn-btn {
+  position: relative;
+  isolation: isolate;
+  transition:
+    transform var(--vn-ui-transition),
+    background-color var(--vn-ui-transition),
+    border-color var(--vn-ui-transition),
+    box-shadow var(--vn-ui-transition);
+}
+
+.vn-btn:not(:disabled):active {
+  transform: scale(0.97);
+}
+
+.vn-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+/* Cards */
+.vn-card,
+.vn-settings-card,
+.vn-stat-card {
+  transition:
+    border-color var(--vn-ui-transition),
+    box-shadow var(--vn-ui-transition),
+    transform var(--vn-ui-transition);
+}
+
+.vn-card:hover,
+.vn-settings-card:hover,
+.vn-stat-card:hover {
+  border-color: var(--border-strong);
+}
+
+/* Modal polish */
+.vn-modal {
+  animation: vn-modal-enter 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes vn-modal-enter {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.985);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* Empty state */
+.vn-empty-state {
+  animation: vn-fade-up 350ms ease both;
+}
+
+@keyframes vn-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* Skeleton loading */
+.vn-skeleton {
+  overflow: hidden;
+  position: relative;
+  background: var(--surface-elevated);
+  border-radius: 8px;
+}
+
+.vn-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--glass-bg),
+    transparent
+  );
+  animation: vn-skeleton-shimmer 1.5s infinite;
+}
+
+@keyframes vn-skeleton-shimmer {
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+/* Theme selector */
+.vn-theme-card,
+.vn-theme-dot-btn {
+  transition:
+    transform var(--vn-ui-transition),
+    border-color var(--vn-ui-transition),
+    box-shadow var(--vn-ui-transition);
+}
+
+.vn-theme-card:hover,
+.vn-theme-dot-btn:hover {
+  transform: translateY(-2px);
+}
+
+.vn-theme-card:active,
+.vn-theme-dot-btn:active {
+  transform: scale(0.98);
+}
+
+/* Scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 20px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}
+
+/* Mobile tap behaviour */
+@media (hover: none) {
+  .vn-theme-card:hover,
+  .vn-theme-dot-btn:hover {
+    transform: none;
+  }
+}
+
+/* Accessibility */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* Retained distinct VAYNORA theme preset: AMOLED Black */
+[data-theme="amoled-black"] {
+  color-scheme: dark;
+  --bg-app: #000000;
+  --bg-surface: #0a0a0d;
+  --bg-surface-alt: #050507;
+  --bg-elevated: #141419;
+  --bg-input: rgba(255, 255, 255, 0.06);
+  --bg-glass: rgba(10, 10, 13, 0.92);
+  --bg-hover: rgba(139, 92, 246, 0.14);
+  --bg-active: rgba(139, 92, 246, 0.22);
+  --bg-overlay: rgba(0, 0, 0, 0.82);
+  --border-subtle: rgba(148, 163, 184, 0.16);
+  --border-strong: rgba(167, 139, 250, 0.44);
+  --text-primary: #f8fafc;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+  --brand-primary: #8b5cf6;
+  --brand-hover: #7c3aed;
+  --brand-soft: #a78bfa;
+  --brand-subtle: rgba(139, 92, 246, 0.18);
+  --brand-contrast: #ffffff;
+  --accent-cyan: #22d3ee;
+  --accent-cyan-subtle: rgba(34, 211, 238, 0.14);
+  --bubble-sent-bg: #6d28d9;
+  --bubble-sent-border: rgba(167, 139, 250, 0.35);
+  --bubble-sent-text: #ffffff;
+  --bubble-sent-meta: rgba(248, 250, 252, 0.78);
+  --bubble-recv-bg: #141419;
+  --bubble-recv-text: #f8fafc;
+  --shadow-sm: 0 4px 16px rgba(0, 0, 0, 0.50);
+  --shadow-lg: 0 24px 64px rgba(0, 0, 0, 0.78);
+  --focus-ring: 0 0 0 3px rgba(139, 92, 246, 0.34);
+}
+
+/* Extended distinct VAYNORA themes: Pastel Dream, Sunset Warm, Cyber Neon */
+[data-theme="pastel-dream"] {
+  color-scheme: light;
+  --bg-app: #fbf7ff;
+  --bg-surface: #ffffff;
+  --bg-surface-alt: #f5effc;
+  --bg-elevated: #f9f5fe;
+  --bg-input: #f3ecfa;
+  --bg-glass: rgba(255, 255, 255, 0.90);
+  --bg-hover: rgba(167, 139, 250, 0.14);
+  --bg-active: rgba(244, 114, 182, 0.18);
+  --bg-overlay: rgba(46, 16, 101, 0.32);
+  --border-subtle: rgba(109, 40, 217, 0.14);
+  --border-strong: rgba(167, 139, 250, 0.45);
+  --text-primary: #2e1065;
+  --text-secondary: #5b21b6;
+  --text-muted: #7c3aed;
+  --brand-primary: #8b5cf6;
+  --brand-hover: #7c3aed;
+  --brand-soft: #6d28d9;
+  --brand-subtle: rgba(167, 139, 250, 0.18);
+  --brand-contrast: #ffffff;
+  --accent-cyan: #ec4899;
+  --accent-cyan-subtle: rgba(236, 72, 153, 0.14);
+  --bubble-sent-bg: #8b5cf6;
+  --bubble-sent-border: rgba(124, 58, 237, 0.28);
+  --bubble-sent-text: #ffffff;
+  --bubble-sent-meta: rgba(255, 255, 255, 0.85);
+  --bubble-recv-bg: #f3ecfa;
+  --bubble-recv-text: #2e1065;
+  --shadow-sm: 0 4px 16px rgba(109, 40, 217, 0.10);
+  --shadow-lg: 0 24px 64px rgba(109, 40, 217, 0.16);
+  --focus-ring: 0 0 0 3px rgba(139, 92, 246, 0.26);
+}
+
+[data-theme="sunset-warm"] {
+  color-scheme: dark;
+  --bg-app: #18080e;
+  --bg-surface: #250d15;
+  --bg-surface-alt: #1f0a11;
+  --bg-elevated: #31121c;
+  --bg-input: rgba(255, 247, 236, 0.055);
+  --bg-glass: rgba(37, 13, 21, 0.90);
+  --bg-hover: rgba(249, 115, 22, 0.14);
+  --bg-active: rgba(245, 196, 81, 0.18);
+  --bg-overlay: rgba(14, 4, 8, 0.78);
+  --border-subtle: rgba(245, 196, 81, 0.16);
+  --border-strong: rgba(249, 115, 22, 0.48);
+  --text-primary: #fff7ec;
+  --text-secondary: #e2c5ab;
+  --text-muted: #b59177;
+  --brand-primary: #f97316;
+  --brand-hover: #ea580c;
+  --brand-soft: #fb923c;
+  --brand-subtle: rgba(249, 115, 22, 0.20);
+  --brand-contrast: #fff7ec;
+  --accent-cyan: #f5c451;
+  --accent-cyan-subtle: rgba(245, 196, 81, 0.14);
+  --accent-gold: #f5c451;
+  --accent-purple: #9333ea;
+  --bubble-sent-bg: #c2410c;
+  --bubble-sent-border: rgba(245, 196, 81, 0.36);
+  --bubble-sent-text: #fff7ec;
+  --bubble-sent-meta: rgba(255, 247, 236, 0.78);
+  --bubble-recv-bg: #31121c;
+  --bubble-recv-text: #fff7ec;
+  --shadow-sm: 0 4px 16px rgba(10, 2, 5, 0.42);
+  --shadow-lg: 0 24px 64px rgba(10, 2, 5, 0.65);
+  --focus-ring: 0 0 0 3px rgba(249, 115, 22, 0.30);
+}
+
+[data-theme="cyber-neon"] {
+  color-scheme: dark;
+  --bg-app: #070514;
+  --bg-surface: #120d29;
+  --bg-surface-alt: #0c091e;
+  --bg-elevated: #1c143d;
+  --bg-input: rgba(0, 229, 255, 0.07);
+  --bg-glass: rgba(18, 13, 41, 0.88);
+  --bg-hover: rgba(236, 72, 153, 0.16);
+  --bg-active: rgba(0, 229, 255, 0.22);
+  --bg-overlay: rgba(4, 2, 12, 0.80);
+  --border-subtle: rgba(0, 229, 255, 0.18);
+  --border-strong: rgba(236, 72, 153, 0.52);
+  --text-primary: #fdf4ff;
+  --text-secondary: #e879f9;
+  --text-muted: #38bdf8;
+  --brand-primary: #ec4899;
+  --brand-hover: #db2777;
+  --brand-soft: #f472b6;
+  --brand-subtle: rgba(236, 72, 153, 0.20);
+  --brand-contrast: #ffffff;
+  --accent-cyan: #00e5ff;
+  --accent-cyan-subtle: rgba(0, 229, 255, 0.16);
+  --bubble-sent-bg: #be185d;
+  --bubble-sent-border: rgba(0, 229, 255, 0.36);
+  --bubble-sent-text: #ffffff;
+  --bubble-sent-meta: rgba(253, 244, 255, 0.82);
+  --bubble-recv-bg: #1c143d;
+  --bubble-recv-text: #fdf4ff;
+  --shadow-sm: 0 4px 16px rgba(4, 2, 14, 0.48);
+  --shadow-lg: 0 24px 64px rgba(4, 2, 14, 0.72);
+  --focus-ring: 0 0 0 3px rgba(0, 229, 255, 0.32);
 }

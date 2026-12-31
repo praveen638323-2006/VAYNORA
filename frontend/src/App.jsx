@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useState } from "react";
 
 import {
   BrowserRouter,
@@ -7,9 +7,7 @@ import {
   Navigate,
 } from "react-router-dom";
 
-import AuthPage from "./pages/AuthPage";
-import Dashboard from "./pages/Dashboard";
-import API from "./api";
+import API, { clearStoredAuthSession, refreshAccessToken } from "./api";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
 import { SocketProvider } from "./context/SocketContext";
@@ -17,14 +15,27 @@ import Button from "./components/ui/Button";
 
 import "./pages/Dashboard.css";
 
+const AuthPage = lazy(() => import("./pages/AuthPage"));
+const Dashboard = lazy(() => import("./pages/Dashboard"));
+
 function ProtectedRoute({ children }) {
   const [authStatus, setAuthStatus] = useState("loading");
 
   useEffect(() => {
     const validateToken = async () => {
-      const token =
+      let token =
         localStorage.getItem("access_token") ||
         sessionStorage.getItem("access_token");
+
+      if (!token && localStorage.getItem("vaynora_remember") === "1") {
+        try {
+          token = await refreshAccessToken();
+        } catch {
+          clearStoredAuthSession();
+          setAuthStatus("unauthenticated");
+          return;
+        }
+      }
 
       if (!token) {
         setAuthStatus("unauthenticated");
@@ -37,10 +48,7 @@ function ProtectedRoute({ children }) {
         setAuthStatus("authenticated");
       } catch (error) {
         if (error.response?.status === 401) {
-          localStorage.removeItem("access_token");
-          localStorage.removeItem("user");
-          sessionStorage.removeItem("access_token");
-          sessionStorage.removeItem("user");
+          clearStoredAuthSession();
           setAuthStatus("unauthenticated");
         } else {
           setAuthStatus("error");
@@ -72,10 +80,7 @@ function ProtectedRoute({ children }) {
     <SocketProvider
       enabled
       onAuthFailure={() => {
-        localStorage.removeItem("access_token");
-        localStorage.removeItem("user");
-        sessionStorage.removeItem("access_token");
-        sessionStorage.removeItem("user");
+        clearStoredAuthSession();
         setAuthStatus("unauthenticated");
       }}
     >
@@ -91,20 +96,28 @@ function App() {
     <ThemeProvider>
       <ToastProvider>
         <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<AuthPage />} />
+          <Suspense
+            fallback={
+              <div className="vn-status-screen">
+                <p>Loading VAYNORA...</p>
+              </div>
+            }
+          >
+            <Routes>
+              <Route path="/" element={<AuthPage />} />
 
-            <Route
-              path="/dashboard"
-              element={
-                <ProtectedRoute>
-                  <Dashboard />
-                </ProtectedRoute>
-              }
-            />
+              <Route
+                path="/dashboard"
+                element={
+                  <ProtectedRoute>
+                    <Dashboard />
+                  </ProtectedRoute>
+                }
+              />
 
-            <Route path="*" element={<Navigate to="/" replace />} />
-          </Routes>
+              <Route path="*" element={<Navigate to="/" replace />} />
+            </Routes>
+          </Suspense>
         </BrowserRouter>
       </ToastProvider>
     </ThemeProvider>

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Eye, EyeOff, ArrowRight } from "lucide-react";
+import { Eye, EyeOff, ArrowRight, BriefcaseBusiness, UserRound } from "lucide-react";
 import API from "../../api";
 import { useToast } from "../../hooks/useToast";
 
@@ -11,6 +11,8 @@ function Register({ onLogin }) {
     email: "",
     password: "",
     confirmPassword: "",
+    account_type: "personal",
+    workspace_name: "",
   });
 
   const [showPassword, setShowPassword] = useState(false);
@@ -35,6 +37,15 @@ function Register({ onLogin }) {
       return;
     }
 
+    if (
+      formData.account_type === "business" &&
+      formData.workspace_name.trim() &&
+      formData.workspace_name.trim().length < 2
+    ) {
+      setError("Workspace name must be at least 2 characters.");
+      return;
+    }
+
     if (formData.password !== formData.confirmPassword) {
       setError("Passwords do not match.");
       return;
@@ -48,21 +59,36 @@ function Register({ onLogin }) {
     try {
       setLoading(true);
 
-      const response = await API.post("/auth/register", {
+      const payload = {
         full_name: formData.full_name.trim(),
         email: formData.email.trim().toLowerCase(),
         password: formData.password,
-      });
+        account_type: formData.account_type,
+      };
+      if (
+        formData.account_type === "business" &&
+        formData.workspace_name.trim()
+      ) {
+        payload.workspace_name = formData.workspace_name.trim();
+      }
+
+      const response = await API.post("/auth/register", payload);
 
       const msg = response.data.message || "Account created successfully.";
       setSuccess(msg);
-      toast.success("Account created! You can now sign in.");
+      toast.success(
+        formData.account_type === "business"
+          ? "Business account created! You can now sign in."
+          : "Account created! You can now sign in."
+      );
 
       setFormData({
         full_name: "",
         email: "",
         password: "",
         confirmPassword: "",
+        account_type: "personal",
+        workspace_name: "",
       });
     } catch (err) {
       setError(
@@ -76,6 +102,36 @@ function Register({ onLogin }) {
   return (
     <div className="vn-auth-form-wrap">
       <form onSubmit={handleSubmit} className="vn-auth-form" noValidate>
+        <div className="vn-auth-field">
+          <span className="vn-auth-label-text">Account type</span>
+          <div className="vn-account-type-toggle" role="group" aria-label="Account type">
+            <button
+              type="button"
+              className={`vn-account-type-btn ${
+                formData.account_type === "personal" ? "active" : ""
+              }`}
+              onClick={() =>
+                setFormData((prev) => ({ ...prev, account_type: "personal" }))
+              }
+            >
+              <UserRound size={15} />
+              <span>Personal</span>
+            </button>
+            <button
+              type="button"
+              className={`vn-account-type-btn ${
+                formData.account_type === "business" ? "active" : ""
+              }`}
+              onClick={() =>
+                setFormData((prev) => ({ ...prev, account_type: "business" }))
+              }
+            >
+              <BriefcaseBusiness size={15} />
+              <span>Business</span>
+            </button>
+          </div>
+        </div>
+
         <div className="vn-auth-field">
           <label htmlFor="reg-full-name">Full name</label>
           <input
@@ -91,6 +147,24 @@ function Register({ onLogin }) {
             className="vn-auth-input"
           />
         </div>
+
+        {formData.account_type === "business" && (
+          <div className="vn-auth-field">
+            <label htmlFor="reg-workspace-name">
+              Initial Business Workspace Name (optional)
+            </label>
+            <input
+              id="reg-workspace-name"
+              type="text"
+              name="workspace_name"
+              placeholder="e.g., Acme Product Team"
+              value={formData.workspace_name}
+              onChange={handleChange}
+              maxLength={120}
+              className="vn-auth-input"
+            />
+          </div>
+        )}
 
         <div className="vn-auth-field">
           <label htmlFor="reg-email">Email address</label>

@@ -7,6 +7,7 @@ function Modal({
   title,
   subtitle,
   titleId = "vn-modal-title",
+  className = "",
   children,
 }) {
   useEffect(() => {
@@ -34,7 +35,7 @@ function Modal({
       }}
     >
       <div
-        className="vn-modal"
+        className={`vn-modal${className ? ` ${className}` : ""}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

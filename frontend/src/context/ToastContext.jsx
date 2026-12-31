@@ -17,10 +17,14 @@ export function ToastProvider({ children }) {
   }, []);
 
   const showToast = useCallback(
-    (message, variant = "info", durationMs = 4000) => {
+    (message, variant = "info", durationMs = 2800) => {
       if (!message) return;
       const id = nextIdRef.current++;
-      setToasts((prev) => [...prev.slice(-3), { id, message, variant }]);
+      // Deduplicate identical active notifications so repeated clicks never overlap.
+      setToasts((prev) => {
+        const filtered = prev.filter((item) => item.message !== message);
+        return [...filtered.slice(-2), { id, message, variant }];
+      });
       if (durationMs > 0) {
         setTimeout(() => {
           dismissToast(id);
