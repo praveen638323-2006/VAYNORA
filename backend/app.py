@@ -1,3 +1,15 @@
+# Patch stdlib before ssl/urllib3/boto3/firebase_admin are imported under gevent Gunicorn workers
+# to prevent Python 3.12+ SSLContext.minimum_version RecursionError during HTTPS calls (B2/Firebase).
+import sys as _sys
+
+if "gunicorn" in _sys.modules or any("gevent" in str(arg).lower() for arg in _sys.argv):
+    try:
+        from gevent import monkey as _gevent_monkey
+
+        _gevent_monkey.patch_all()
+    except ImportError:
+        pass
+
 import os
 import time
 from uuid import uuid4

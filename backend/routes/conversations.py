@@ -1874,11 +1874,15 @@ def upload_chat_attachment(conversation_id):
         if storage is not None and stored_written:
             storage.delete(storage_name)
         return jsonify({"success": False, "message": str(exc)}), 500
-    except Exception:
+    except Exception as exc:
         db.session.rollback()
         if storage is not None and stored_written:
             storage.delete(storage_name)
-        current_app.logger.exception("Chat attachment upload failed")
+        current_app.logger.exception(
+            "Chat attachment upload failed (exc=%s conv_id=%s)",
+            type(exc).__name__,
+            conversation_id,
+        )
         return jsonify({"success": False, "message": "Unable to upload attachment"}), 500
 
 @conversations_bp.route("/<int:conversation_id>/messages/<int:message_id>/attachment", methods=["GET"])
