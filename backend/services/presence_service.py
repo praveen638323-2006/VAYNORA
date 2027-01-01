@@ -82,18 +82,27 @@ def get_connected_user(sid):
 
 
 def _prune_stale_sids_redis(client, user_id):
-    """Remove expired SID references so crashed workers never leave phantom online state."""
+    """Remove expired SID references using pipelined checks (avoids N+1 Redis RTTs)."""
     ukey = _user_sids_key(user_id)
-    sids = client.smembers(ukey)
-    stale = []
-    for s in sids:
-        if not client.exists(_sid_key(s)):
-            stale.append(s)
-    if stale:
-        client.srem(ukey, *stale)
-    remaining = client.scard(ukey)
-    if remaining == 0:
+    sids = list(client.smembers(ukey))
+    if not sids:
         client.srem(_online_users_key(), str(int(user_id)))
+        return 0
+
+    pipe = client.pipeline(transaction=False)
+    for s in sids:
+        pipe.exists(_sid_key(s))
+    exists_results = pipe.execute()
+
+    stale = [s for s, alive in zip(sids, exists_results) if not alive]
+    remaining = len(sids) - len(stale)
+    if stale or remaining == 0:
+        clean_pipe = client.pipeline(transaction=True)
+        if stale:
+            clean_pipe.srem(ukey, *stale)
+        if remaining == 0:
+            clean_pipe.srem(_online_users_key(), str(int(user_id)))
+        clean_pipe.execute()
     return remaining
 
 
@@ -119,6 +128,7 @@ def _invalidate_online_ids_cache():
 
 
 def get_online_user_ids():
+    """Return online user IDs using flat pipelined Redis calls (3 RTTs vs O(N*M) RTTs)."""
     client = get_redis_client()
     if client is not None:
         now = time.monotonic()
@@ -126,12 +136,53 @@ def get_online_user_ids():
         if cached_ids is not None and now < _online_ids_cache["expires_at"]:
             return set(cached_ids)
         try:
-            raw_ids = client.smembers(_online_users_key())
-            active = set()
-            for raw_uid in raw_ids:
-                uid = int(raw_uid)
-                if _prune_stale_sids_redis(client, uid) > 0:
-                    active.add(uid)
+            raw_ids = list(client.smembers(_online_users_key()))
+            if not raw_ids:
+                _online_ids_cache["ids"] = set()
+                _online_ids_cache["expires_at"] = now + _ONLINE_IDS_CACHE_TTL_SECONDS
+                return set()
+
+            uids = [int(raw_uid) for raw_uid in raw_ids]
+
+            # RTT 2: fetch all users' SID sets in one pipeline
+            sids_pipe = client.pipeline(transaction=False)
+            for uid in uids:
+                sids_pipe.smembers(_user_sids_key(uid))
+            user_sid_sets = sids_pipe.execute()
+
+            # RTT 3: verify liveness of every candidate SID in one pipeline
+            sid_pairs = []
+            for uid, sids in zip(uids, user_sid_sets):
+                for s in sids:
+                    sid_pairs.append((uid, s))
+
+            exists_results = []
+            if sid_pairs:
+                exists_pipe = client.pipeline(transaction=False)
+                for _uid, s in sid_pairs:
+                    exists_pipe.exists(_sid_key(s))
+                exists_results = exists_pipe.execute()
+
+            alive_by_uid = {uid: 0 for uid in uids}
+            stale_by_uid = {}
+            for (uid, s), alive in zip(sid_pairs, exists_results):
+                if alive:
+                    alive_by_uid[uid] += 1
+                else:
+                    stale_by_uid.setdefault(uid, []).append(s)
+
+            active = {uid for uid, count in alive_by_uid.items() if count > 0}
+            offline_uids = [uid for uid, count in alive_by_uid.items() if count == 0]
+
+            # Optional RTT 4: prune stale references only when needed
+            if stale_by_uid or offline_uids:
+                clean_pipe = client.pipeline(transaction=False)
+                for uid, stale in stale_by_uid.items():
+                    clean_pipe.srem(_user_sids_key(uid), *stale)
+                if offline_uids:
+                    clean_pipe.srem(_online_users_key(), *(str(u) for u in offline_uids))
+                clean_pipe.execute()
+
             _online_ids_cache["ids"] = set(active)
             _online_ids_cache["expires_at"] = now + _ONLINE_IDS_CACHE_TTL_SECONDS
             return active
@@ -207,6 +258,7 @@ def register_session(sid, user, auth_sid=None, auth_jti=None):
             pipe.expire(ukey, SESSION_TTL_SECONDS * 2)
             pipe.sadd(_online_users_key(), str(int(user.id)))
             pipe.execute()
+            _invalidate_online_ids_cache()
             return not was_online
         except Exception as exc:
             logger.warning("Redis register_session failed (%s)", type(exc).__name__)
@@ -285,6 +337,7 @@ def unregister_session(sid):
                 client.srem(ukey, sid)
                 remaining = _prune_stale_sids_redis(client, user_id)
                 became_offline = remaining == 0
+                _invalidate_online_ids_cache()
                 handled_by_redis = True
         except Exception as exc:
             logger.warning("Redis unregister_session failed (%s)", type(exc).__name__)

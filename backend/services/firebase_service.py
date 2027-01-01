@@ -1,9 +1,12 @@
 
 import json
+import logging
 
 import firebase_admin
 from firebase_admin import auth, credentials
 from flask import current_app
+
+logger = logging.getLogger("vaynora.firebase")
 
 
 def _build_firebase_credential(raw_service_account_json, configured_project_id):
@@ -80,6 +83,28 @@ def verify_firebase_id_token(id_token, check_revoked=True):
             id_token,
             app=firebase_app,
             check_revoked=check_revoked,
+            clock_skew_seconds=10,
         )
     except Exception as exc:
+        # Log only the exception class and a safe non-secret diagnostic hint (never tokens/claims).
+        raw_msg = str(exc).lower()
+        if "too early" in raw_msg:
+            reason = "clock_skew_too_early"
+        elif "expired" in raw_msg:
+            reason = "expired_token"
+        elif "audience" in raw_msg or "aud" in raw_msg:
+            reason = "audience_mismatch"
+        elif "issuer" in raw_msg or "iss" in raw_msg:
+            reason = "issuer_mismatch"
+        elif "certificate" in raw_msg:
+            reason = "certificate_fetch_error"
+        else:
+            reason = "verification_error"
+        logger.warning(
+            "Firebase ID token verification failed (exc=%s reason=%s check_revoked=%s project_id=%s)",
+            type(exc).__name__,
+            reason,
+            bool(check_revoked),
+            (current_app.config.get("FIREBASE_PROJECT_ID") or "unset"),
+        )
         raise ValueError("Firebase authentication failed.") from exc

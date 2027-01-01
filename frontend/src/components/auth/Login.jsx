@@ -274,6 +274,7 @@ function Login({ onRegister }) {
 
   const handleEmailLogin = async (e) => {
     e.preventDefault();
+    if (inFlightRef.current || loading) return;
     setError("");
 
     if (!email.trim() || !password) {
@@ -282,6 +283,7 @@ function Login({ onRegister }) {
     }
 
     try {
+      inFlightRef.current = true;
       setLoading(true);
 
       const response = await API.post("/auth/login", {
@@ -300,6 +302,7 @@ function Login({ onRegister }) {
         setNeedsVerification(true);
       }
     } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };

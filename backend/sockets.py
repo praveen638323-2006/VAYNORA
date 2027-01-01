@@ -1,4 +1,5 @@
 import logging
+import time
 from flask import current_app, request
 from flask_jwt_extended import decode_token
 from flask_socketio import ConnectionRefusedError, emit, join_room, leave_room
@@ -302,6 +303,7 @@ def register_socket_events(socketio):
 
     @socketio.on("send_message")
     def handle_send_message(data=None):
+        started_at = time.perf_counter()
         user, auth_err = _require_active_socket_user()
         if auth_err:
             emit("socket_error", auth_err)
@@ -350,6 +352,15 @@ def register_socket_events(socketio):
                     "Broadcast failed after message persisted conv_id=%s",
                     conversation_id,
                 )
+
+        elapsed_ms = (time.perf_counter() - started_at) * 1000.0
+        if elapsed_ms >= 1000.0:
+            logger.warning(
+                "slow_socket_send conv_id=%s dup=%s duration_ms=%.1f",
+                conversation_id,
+                already_existed,
+                elapsed_ms,
+            )
 
         return {
             "success": True,

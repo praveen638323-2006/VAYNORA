@@ -327,7 +327,9 @@ def login():
             "message": "Email and password are required"
         }), 400
 
+    t0 = time.perf_counter()
     locked, retry_after = check_login_lockout(client_ip, email)
+    lockout_ms = (time.perf_counter() - t0) * 1000.0
     if locked:
         res = jsonify({
             "success": False,
@@ -336,11 +338,17 @@ def login():
         res.headers["Retry-After"] = str(retry_after)
         return res, 429
 
+    t1 = time.perf_counter()
     user = db.session.execute(
         select(User).where(User.email == email)
     ).scalar_one_or_none()
+    db_lookup_ms = (time.perf_counter() - t1) * 1000.0
 
-    if not user or not user.check_password(password):
+    t2 = time.perf_counter()
+    password_ok = bool(user and user.check_password(password))
+    pw_verify_ms = (time.perf_counter() - t2) * 1000.0
+
+    if not password_ok:
         now_locked, lock_retry = record_login_failure(client_ip, email)
         if now_locked:
             res = jsonify({
@@ -361,12 +369,28 @@ def login():
             "message": "Account is inactive"
         }), 403
 
+    t3 = time.perf_counter()
     clear_login_failures(client_ip, email)
+    clear_fail_ms = (time.perf_counter() - t3) * 1000.0
+
+    t4 = time.perf_counter()
     issued = create_user_session_and_tokens(
         user,
         ip_address=client_ip,
         user_agent=request.headers.get("User-Agent"),
     )
+    session_ms = (time.perf_counter() - t4) * 1000.0
+    total_ms = (time.perf_counter() - t0) * 1000.0
+    if total_ms >= 1000.0:
+        current_app.logger.warning(
+            "auth_login_timing lockout_ms=%.1f db_lookup_ms=%.1f pw_verify_ms=%.1f clear_fail_ms=%.1f session_ms=%.1f total_ms=%.1f",
+            lockout_ms,
+            db_lookup_ms,
+            pw_verify_ms,
+            clear_fail_ms,
+            session_ms,
+            total_ms,
+        )
 
     response = jsonify({
         "success": True,

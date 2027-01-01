@@ -329,6 +329,7 @@ def get_conversations():
             }), 500
 
     result = []
+    online_user_ids = get_online_user_ids() if conversations else set()
 
     for conversation in conversations:
         participants = []
@@ -345,7 +346,7 @@ def get_conversations():
                     "email": user.email,
                     "profile_picture": user.profile_picture,
                     "bio": getattr(user, "bio", None),
-                    "is_online": is_user_online(user.id),
+                    "is_online": user.id in online_user_ids,
                     "last_seen_at": (
                         user.last_seen_at.isoformat() if user.last_seen_at else None
                     ),

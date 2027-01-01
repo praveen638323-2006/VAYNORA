@@ -65,6 +65,10 @@ export function SocketProvider({ enabled = false, onAuthFailure, children }) {
 
     const handleBrowserOnline = () => {
       if (!client.connected) {
+        const latestToken = getStoredAccessToken();
+        if (latestToken) {
+          client.auth = { token: latestToken };
+        }
         setConnectionStatus("reconnecting");
         client.connect();
       }
@@ -95,7 +99,7 @@ export function SocketProvider({ enabled = false, onAuthFailure, children }) {
     };
   }, [enabled, onAuthFailure]);
 
-  const emitWithAck = useCallback((event, payload, timeoutMs = 4000) => {
+  const emitWithAck = useCallback((event, payload, timeoutMs = 15000) => {
     const client = socketRef.current;
     if (!client || !client.connected) {
       return Promise.resolve({
