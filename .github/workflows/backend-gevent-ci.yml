@@ -1,6 +1,9 @@
 name: Backend Gevent Worker CI
 
 on:
+  push:
+    branches:
+      - release/vaynora-production-ready
   pull_request:
     branches:
       - release/vaynora-production-ready
@@ -14,28 +17,28 @@ jobs:
       run:
         working-directory: backend
     env:
-      FLASK_ENV: development
-      DATABASE_URL: sqlite:///:memory:
+      FLASK_ENV: "development"
+      DATABASE_URL: "sqlite:///:memory:"
       REDIS_URL: ""
-      SECRET_KEY: ci-secret-key-at-least-32-characters-long
-      JWT_SECRET_KEY: ci-jwt-secret-key-at-least-32-chars-long
+      SECRET_KEY: "ci-secret-key-at-least-32-characters-long"
+      JWT_SECRET_KEY: "ci-jwt-secret-key-at-least-32-chars-long"
       MOMENT_CLEANUP_ENABLED: "false"
     steps:
-      - name: Checkout repository
+      - name: "Checkout repository"
         uses: actions/checkout@v4
 
-      - name: Set up Python 3.12.9
+      - name: "Set up Python 3.12.9"
         uses: actions/setup-python@v5
         with:
           python-version: "3.12.9"
 
-      - name: Install backend dependencies
+      - name: "Install backend dependencies"
         run: pip install -r requirements.txt
 
-      - name: Verify app.py gevent monkey-patch regression test
+      - name: "Verify app.py gevent monkey-patch regression test"
         run: python -m unittest tests.test_gevent_ssl_recursion -v
 
-      - name: Verify real Gunicorn + GeventWebSocketWorker startup with app:app
+      - name: "Verify real Gunicorn + GeventWebSocketWorker startup with app:app"
         run: |
           set -euo pipefail
           gunicorn --worker-class geventwebsocket.gunicorn.workers.GeventWebSocketWorker \
@@ -43,15 +46,21 @@ jobs:
           GPID=$!
           trap 'kill $GPID 2>/dev/null || true' EXIT
 
+          HEALTH_OK=0
           for i in $(seq 1 20); do
             if curl -fsS http://127.0.0.1:8011/api/health > /tmp/health_ci.json; then
+              HEALTH_OK=1
               break
             fi
             sleep 1
           done
 
-          cat /tmp/health_ci.json
           cat /tmp/gunicorn_ci.log
+          if [ "$HEALTH_OK" -ne 1 ]; then
+            echo "Gunicorn health probe did not succeed within 20s"
+            exit 1
+          fi
+          cat /tmp/health_ci.json
           if grep -E "MonkeyPatchWarning|RecursionError|Traceback" /tmp/gunicorn_ci.log; then
             echo "Detected warning/recursion/traceback in Gunicorn startup logs"
             exit 1
