@@ -28,6 +28,9 @@ export function resolveApiBaseUrl(
 
   if (!raw) {
     if (pageIsHttps && locationObj?.origin) {
+      if (locationObj?.hostname?.endsWith(".pages.dev")) {
+        return "https://vaynora-api.onrender.com/api";
+      }
       return `${locationObj.origin.replace(/\/+$/, "")}/api`;
     }
     return "http://127.0.0.1:5000/api";

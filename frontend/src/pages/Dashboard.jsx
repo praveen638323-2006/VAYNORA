@@ -83,7 +83,7 @@ function extractPresenceMap(conversationList = []) {
   return map;
 }
 
-function Dashboard() {
+function Dashboard({ initialUser = null }) {
   const navigate = useNavigate();
   const toast = useToast();
   const {
@@ -98,7 +98,8 @@ function Dashboard() {
     markConversationReadRealtime,
   } = useSocket();
 
-  const [user, setUser] = useState(null);
+  const initialUserRef = useRef(initialUser);
+  const [user, setUser] = useState(initialUser);
   const [conversations, setConversations] = useState([]);
   const [presenceByUser, setPresenceByUser] = useState({});
   const [typingByChat, setTypingByChat] = useState({});
@@ -655,7 +656,9 @@ function Dashboard() {
           workspacesResponse,
           incomingInvResponse,
         ] = await Promise.all([
-          API.get("/auth/me"),
+          initialUserRef.current
+            ? Promise.resolve({ data: { user: initialUserRef.current } })
+            : API.get("/auth/me"),
           API.get("/conversations/"),
           API.get("/workspaces/"),
           API.get("/workspaces/invitations/incoming"),
@@ -2065,7 +2068,10 @@ const handleSelectNav = (navId) => {
     }
     try {
       setSending(true); setError("");
-      const response = await API.post(`/conversations/${targetChatId}/attachments`, formData, { headers: { "Content-Type": "multipart/form-data" } });
+      const response = await API.post(`/conversations/${targetChatId}/attachments`, formData, {
+        headers: { "Content-Type": undefined },
+        timeout: 120000,
+      });
       const persisted = { ...response.data.data, sender_name: response.data.data?.sender_name || userRef.current?.full_name, deliveryState: "sent" };
       setMessagesByChat((prev) => ({ ...prev, [targetChatId]: upsertMessage(prev[targetChatId] || [], persisted) }));
       setReplyingTo(null);
@@ -2096,7 +2102,8 @@ const handleSelectNav = (navId) => {
       formData.append("one_time_view", "true");
     }
     const response = await API.post(`/conversations/${targetChatId}/attachments`, formData, {
-      headers: { "Content-Type": "multipart/form-data" },
+      headers: { "Content-Type": undefined },
+      timeout: 120000,
       signal,
       onUploadProgress: (progressEvent) => {
         if (progressEvent.total && typeof onProgress === "function") {

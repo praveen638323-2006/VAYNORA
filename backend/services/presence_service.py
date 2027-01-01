@@ -109,9 +109,22 @@ def is_user_online(user_id):
         return bool(_user_sids.get(uid))
 
 
+_ONLINE_IDS_CACHE_TTL_SECONDS = 2.0
+_online_ids_cache = {"expires_at": 0.0, "ids": None}
+
+
+def _invalidate_online_ids_cache():
+    _online_ids_cache["expires_at"] = 0.0
+    _online_ids_cache["ids"] = None
+
+
 def get_online_user_ids():
     client = get_redis_client()
     if client is not None:
+        now = time.monotonic()
+        cached_ids = _online_ids_cache.get("ids")
+        if cached_ids is not None and now < _online_ids_cache["expires_at"]:
+            return set(cached_ids)
         try:
             raw_ids = client.smembers(_online_users_key())
             active = set()
@@ -119,6 +132,8 @@ def get_online_user_ids():
                 uid = int(raw_uid)
                 if _prune_stale_sids_redis(client, uid) > 0:
                     active.add(uid)
+            _online_ids_cache["ids"] = set(active)
+            _online_ids_cache["expires_at"] = now + _ONLINE_IDS_CACHE_TTL_SECONDS
             return active
         except Exception as exc:
             logger.warning("Redis get_online_user_ids failed (%s)", type(exc).__name__)
@@ -127,7 +142,7 @@ def get_online_user_ids():
 
 
 def check_socket_rate_limit(user_id, bucket, max_events, window_seconds):
-    """Shared sliding-window rate limiter across all Flask workers."""
+    """Shared sliding-window rate limiter across all Flask workers (single pipeline RTT)."""
     client = get_redis_client()
     if client is not None:
         now = time.time()
@@ -138,13 +153,15 @@ def check_socket_rate_limit(user_id, bucket, max_events, window_seconds):
             pipe = client.pipeline(transaction=True)
             pipe.zremrangebyscore(rkey, "-inf", cutoff)
             pipe.zcard(rkey)
-            _removed, current_count = pipe.execute()
-            if int(current_count) >= int(max_events):
-                return False
-            pipe = client.pipeline(transaction=True)
             pipe.zadd(rkey, {member: now})
             pipe.expire(rkey, max(5, int(window_seconds) + 5))
-            pipe.execute()
+            _removed, current_count, _added, _exp = pipe.execute()
+            if int(current_count) >= int(max_events):
+                try:
+                    client.zrem(rkey, member)
+                except Exception:
+                    pass
+                return False
             return True
         except Exception as exc:
             logger.warning("Redis check_socket_rate_limit failed (%s)", type(exc).__name__)

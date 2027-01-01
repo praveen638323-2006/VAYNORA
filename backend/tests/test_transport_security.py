@@ -178,6 +178,8 @@ class TransportSecurityTestCase(unittest.TestCase):
             "JWT_SECRET_KEY": "prod-test-jwt-secret-key-at-least-32-chars",
             "SQLALCHEMY_DATABASE_URI": "postgresql+psycopg://postgres:secret@db.vaynora.test:5432/vaynora?sslmode=verify-full",
             "DB_SSL_ROOT_CERT": ca_path,
+            "STORAGE_BACKEND": "s3",
+            "REDIS_URL": "",
             "CORS_ORIGINS": ["https://app.vaynora.test"],
             "TRUST_PROXY_HOPS": 1,
             "ENFORCE_HTTPS": True,

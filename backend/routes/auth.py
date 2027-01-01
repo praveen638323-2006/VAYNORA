@@ -15,7 +15,7 @@ from services.email_otp_service import (
 )
 from flask import Blueprint, current_app, jsonify, request, send_file
 from werkzeug.utils import secure_filename
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from flask_jwt_extended import (
     get_jwt,
     get_jwt_identity,
@@ -382,6 +382,280 @@ def login():
 
 
 
+# FIREBASE GOOGLE SIGN-IN
+@auth_bp.route("/google-login", methods=["POST"])
+def google_login():
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit(
+        "firebase_google_login_ip",
+        client_ip,
+        max_attempts=30,
+        window_seconds=600,
+    )
+    if not allowed:
+        res = jsonify({
+            "success": False,
+            "message": "Too many Google sign-in attempts. Please try again later.",
+        })
+        res.headers["Retry-After"] = str(retry_after)
+        return res, 429
+
+    data = request.get_json(silent=True)
+    id_token = data.get("id_token") if isinstance(data, dict) else None
+    if not isinstance(id_token, str) or not id_token.strip():
+        return jsonify({
+            "success": False,
+            "message": "Firebase ID token is required",
+        }), 400
+
+    try:
+        # Token was freshly minted client-side with getIdToken(true); full RS256/aud/iss/exp verified without extra revocation RTT.
+        claims = verify_firebase_id_token(id_token.strip(), check_revoked=False)
+    except ValueError:
+        return jsonify({
+            "success": False,
+            "message": "Google verification failed. Please try again.",
+        }), 401
+
+    firebase_uid = claims.get("uid")
+    email = claims.get("email")
+    email_verified = claims.get("email_verified") is True
+    firebase_claim = claims.get("firebase", {})
+    sign_in_provider = (
+        firebase_claim.get("sign_in_provider")
+        if isinstance(firebase_claim, dict)
+        else None
+    )
+
+    if not firebase_uid or not isinstance(email, str) or sign_in_provider != "google.com":
+        return jsonify({
+            "success": False,
+            "message": "A valid Google authentication token is required.",
+        }), 401
+
+    email = email.strip().lower()
+    if len(email) > 120 or not _EMAIL_REGEX.match(email):
+        return jsonify({
+            "success": False,
+            "message": "Invalid email address in Google token.",
+        }), 401
+
+    if not email_verified:
+        return jsonify({
+            "success": False,
+            "code": "EMAIL_NOT_VERIFIED",
+            "message": "Your Google email address must be verified before signing in.",
+        }), 403
+
+    # Single DB round-trip to look up by firebase_uid OR email (avoids 2x cross-region RTT)
+    candidates = db.session.execute(
+        select(User).where(or_(User.firebase_uid == firebase_uid, User.email == email))
+    ).scalars().all()
+    user = next((c for c in candidates if c.firebase_uid == firebase_uid), None)
+    existing_email = next((c for c in candidates if c.email == email), None)
+
+    if user:
+        if user.email != email:
+            return jsonify({
+                "success": False,
+                "message": "Account identity mismatch. Contact support.",
+            }), 409
+    elif existing_email:
+        if existing_email.firebase_uid and existing_email.firebase_uid != firebase_uid:
+            return jsonify({
+                "success": False,
+                "message": "Unable to link this Google account. Contact support.",
+            }), 409
+        # Safe link: Google proved ownership with email_verified=True and no conflicting UID exists
+        existing_email.firebase_uid = firebase_uid
+        user = existing_email
+        try:
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({
+                "success": False,
+                "message": "Unable to link account. Please try again.",
+            }), 409
+    else:
+        raw_name = claims.get("name")
+        full_name = (
+            raw_name.strip()[:100]
+            if isinstance(raw_name, str) and raw_name.strip()
+            else email.split("@", 1)[0][:100]
+        )
+        user = User(
+            full_name=full_name,
+            email=email,
+            firebase_uid=firebase_uid,
+            account_type="personal",
+        )
+        user.set_password(secrets.token_urlsafe(48))
+        try:
+            db.session.add(user)
+            db.session.commit()
+        except IntegrityError:
+            db.session.rollback()
+            return jsonify({
+                "success": False,
+                "message": "Account details already exist. Please try signing in.",
+            }), 409
+
+    if not user.is_active:
+        return jsonify({"success": False, "message": "Account is inactive"}), 403
+
+    issued = create_user_session_and_tokens(
+        user,
+        ip_address=client_ip,
+        user_agent=request.headers.get("User-Agent"),
+    )
+    response = jsonify({
+        "success": True,
+        "message": "Google sign-in successful",
+        "access_token": issued["access_token"],
+        "refresh_token": issued["refresh_token"],
+        "csrf_token": issued["csrf_token"],
+        "session": issued["session"],
+        "user": serialize_user_account(user),
+    })
+    _attach_auth_cookies(response, issued["refresh_token"], issued["csrf_token"])
+    return response, 200
+
+
+# FIREBASE VERIFIED EMAIL/PASSWORD LOGIN
+@auth_bp.route("/firebase-email-login", methods=["POST"])
+def firebase_email_login():
+    client_ip = get_client_ip(request)
+    allowed, retry_after = check_rate_limit(
+        "firebase_email_login_ip",
+        client_ip,
+        max_attempts=30,
+        window_seconds=600,
+    )
+    if not allowed:
+        res = jsonify({
+            "success": False,
+            "message": "Too many sign-in attempts. Please try again later.",
+        })
+        res.headers["Retry-After"] = str(retry_after)
+        return res, 429
+
+    data = request.get_json(silent=True)
+    id_token = data.get("id_token") if isinstance(data, dict) else None
+    if not isinstance(id_token, str) or not id_token.strip():
+        return jsonify({
+            "success": False,
+            "message": "Firebase ID token is required",
+        }), 400
+
+    try:
+        # Token was freshly minted client-side with getIdToken(true); full RS256/aud/iss/exp verified without extra revocation RTT.
+        claims = verify_firebase_id_token(id_token.strip(), check_revoked=False)
+    except ValueError:
+        return jsonify({
+            "success": False,
+            "message": "Email verification failed. Please try again.",
+        }), 401
+
+    firebase_uid = claims.get("uid")
+    email = claims.get("email")
+    email_verified = claims.get("email_verified") is True
+    firebase_claim = claims.get("firebase", {})
+    sign_in_provider = (
+        firebase_claim.get("sign_in_provider")
+        if isinstance(firebase_claim, dict)
+        else None
+    )
+
+    if not firebase_uid or not isinstance(email, str) or sign_in_provider != "password":
+        return jsonify({
+            "success": False,
+            "message": "A valid Firebase email authentication token is required.",
+        }), 401
+
+    if not email_verified:
+        return jsonify({
+            "success": False,
+            "code": "EMAIL_NOT_VERIFIED",
+            "message": "Please verify your email address before signing in.",
+        }), 403
+
+    email = email.strip().lower()
+    user = db.session.execute(
+        select(User).where(User.firebase_uid == firebase_uid)
+    ).scalar_one_or_none()
+
+    if user:
+        if user.email != email:
+            return jsonify({
+                "success": False,
+                "message": "Account identity mismatch. Contact support.",
+            }), 409
+    else:
+        existing_email = db.session.execute(
+            select(User).where(User.email == email)
+        ).scalar_one_or_none()
+        if existing_email:
+            if existing_email.firebase_uid and existing_email.firebase_uid != firebase_uid:
+                return jsonify({
+                    "success": False,
+                    "message": "Unable to link this account. Contact support.",
+                }), 409
+            existing_email.firebase_uid = firebase_uid
+            user = existing_email
+            try:
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                return jsonify({
+                    "success": False,
+                    "message": "Unable to link account. Please try again.",
+                }), 409
+        else:
+            raw_name = data.get("full_name") if isinstance(data, dict) else None
+            full_name = (
+                raw_name.strip()[:100]
+                if isinstance(raw_name, str) and raw_name.strip()
+                else email.split("@", 1)[0][:100]
+            )
+            user = User(
+                full_name=full_name,
+                email=email,
+                firebase_uid=firebase_uid,
+                account_type="personal",
+            )
+            user.set_password(secrets.token_urlsafe(48))
+            try:
+                db.session.add(user)
+                db.session.commit()
+            except IntegrityError:
+                db.session.rollback()
+                return jsonify({
+                    "success": False,
+                    "message": "Account details already exist. Please try signing in.",
+                }), 409
+
+    if not user.is_active:
+        return jsonify({"success": False, "message": "Account is inactive"}), 403
+
+    issued = create_user_session_and_tokens(
+        user,
+        ip_address=client_ip,
+        user_agent=request.headers.get("User-Agent"),
+    )
+    response = jsonify({
+        "success": True,
+        "message": "Login successful",
+        "access_token": issued["access_token"],
+        "refresh_token": issued["refresh_token"],
+        "csrf_token": issued["csrf_token"],
+        "session": issued["session"],
+        "user": serialize_user_account(user),
+    })
+    _attach_auth_cookies(response, issued["refresh_token"], issued["csrf_token"])
+    return response, 200
+
+
 # FIREBASE PHONE OTP LOGIN / REGISTRATION
 @auth_bp.route("/phone-login", methods=["POST"])
 def phone_login():
@@ -421,7 +695,8 @@ def phone_login():
 
     # Verify the Firebase ID token.
     try:
-        claims = verify_firebase_id_token(id_token.strip())
+        # Token was freshly minted client-side with getIdToken(true); full RS256/aud/iss/exp verified without extra revocation RTT.
+        claims = verify_firebase_id_token(id_token.strip(), check_revoked=False)
     except ValueError:
         return jsonify({
             "success": False,

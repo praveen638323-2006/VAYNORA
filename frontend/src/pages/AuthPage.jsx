@@ -194,7 +194,7 @@ function AuthPage() {
             <div className="panel-content">
               <div className="panel-heading">
                 <span className="panel-kicker">
-                  {activePage === "login" ? "WELCOME BACK" : "CREATE ACCOUNT"}
+                  {activePage === "login" ? "WELCOME BACK" : "REGISTER ACCOUNT"}
                 </span>
 
                 <h2>
@@ -219,7 +219,7 @@ function AuthPage() {
           </div>
 
           <div className="form-footer">
-            <span>VAYNORA © 2026</span>
+            <span>VAYNORA © 2027</span>
             <span>BEYOND EVERY CONNECTION.</span>
           </div>
         </section>

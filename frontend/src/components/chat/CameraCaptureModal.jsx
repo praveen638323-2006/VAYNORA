@@ -17,58 +17,141 @@ function CameraCaptureModal({ open, onClose, onSendFile, sending = false }) {
   const recorderRef = useRef(null);
   const chunksRef = useRef([]);
   const timerRef = useRef(null);
+  const requestIdRef = useRef(0);
 
   const [mode, setMode] = useState("photo"); // "photo" | "video"
   const [facingMode, setFacingMode] = useState("user");
   const [cameraError, setCameraError] = useState("");
+  const [cameraNotice, setCameraNotice] = useState("");
+  const [startingCamera, setStartingCamera] = useState(false);
   const [recording, setRecording] = useState(false);
   const [recordSeconds, setRecordSeconds] = useState(0);
   const [capturedFile, setCapturedFile] = useState(null);
   const [previewUrl, setPreviewUrl] = useState(null);
 
   const stopStream = useCallback(() => {
+    requestIdRef.current += 1;
     if (timerRef.current) {
       clearInterval(timerRef.current);
       timerRef.current = null;
     }
     if (recorderRef.current && ["recording", "paused"].includes(recorderRef.current.state)) {
       recorderRef.current.onstop = null;
-      recorderRef.current.stop();
+      try {
+        recorderRef.current.stop();
+      } catch {
+        // ignore stop errors on teardown
+      }
     }
     recorderRef.current = null;
     streamRef.current?.getTracks?.().forEach((track) => track.stop());
     streamRef.current = null;
+    if (videoRef.current) {
+      videoRef.current.srcObject = null;
+    }
   }, []);
 
   const startCamera = useCallback(
     async (targetMode = mode, targetFacing = facingMode) => {
       stopStream();
+      const myReqId = requestIdRef.current;
       setCameraError("");
+      setCameraNotice("");
+
+      if (typeof window !== "undefined" && !window.isSecureContext && window.location?.hostname !== "localhost") {
+        setCameraError("Camera access requires a secure HTTPS connection.");
+        return;
+      }
       if (!navigator.mediaDevices?.getUserMedia) {
         setCameraError("Camera access is not supported in this browser.");
         return;
       }
+
+      setStartingCamera(true);
+      const wantAudio = targetMode === "video";
+      let stream;
+      let audioFallbackUsed = false;
+
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: targetFacing },
-          audio: targetMode === "video",
-        });
+        const videoConstraints = {
+          facingMode: { ideal: targetFacing },
+        };
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: videoConstraints,
+            audio: wantAudio,
+          });
+        } catch (firstErr) {
+          // If requested facingMode is unavailable on this device, retry generic video
+          if (
+            firstErr?.name === "OverconstrainedError" ||
+            firstErr?.name === "ConstraintNotSatisfiedError"
+          ) {
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: true,
+              audio: wantAudio,
+            });
+          } else if (wantAudio && (firstErr?.name === "NotFoundError" || firstErr?.name === "NotAllowedError")) {
+            // Gracefully fall back to video-only when mic is missing or denied
+            stream = await navigator.mediaDevices.getUserMedia({
+              video: videoConstraints,
+              audio: false,
+            });
+            audioFallbackUsed = true;
+          } else {
+            throw firstErr;
+          }
+        }
+
+        // Abort if modal closed or another switch started while awaiting permission
+        if (requestIdRef.current !== myReqId) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+
         streamRef.current = stream;
+        if (audioFallbackUsed) {
+          setCameraNotice("Microphone unavailable — recording video without audio.");
+        }
         if (videoRef.current) {
           videoRef.current.srcObject = stream;
+          try {
+            await videoRef.current.play();
+          } catch {
+            // autoplay may defer slightly until user gesture / loadedmetadata
+          }
         }
       } catch (err) {
+        if (requestIdRef.current !== myReqId) return;
         if (err?.name === "NotAllowedError" || err?.name === "PermissionDeniedError") {
-          setCameraError("Camera permission was denied. Please allow access in your browser settings.");
-        } else if (err?.name === "NotFoundError") {
-          setCameraError("No camera device was found on this computer.");
+          setCameraError("Camera permission was denied. Please allow camera access in your browser settings and retry.");
+        } else if (err?.name === "NotFoundError" || err?.name === "DevicesNotFoundError") {
+          setCameraError("No camera device was found on this device.");
+        } else if (err?.name === "NotReadableError" || err?.name === "TrackStartError") {
+          setCameraError("Camera is currently in use by another app or tab. Close it and retry.");
         } else {
-          setCameraError("Unable to open the camera.");
+          setCameraError("Unable to open the camera. Please check permissions and retry.");
+        }
+      } finally {
+        if (requestIdRef.current === myReqId) {
+          setStartingCamera(false);
         }
       }
     },
     [facingMode, mode, stopStream]
   );
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        stopStream();
+        onClose?.();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, onClose, stopStream]);
 
   useEffect(() => {
     if (!open) {
@@ -260,11 +343,12 @@ function CameraCaptureModal({ open, onClose, onSendFile, sending = false }) {
             </button>
             <button
               type="button"
-              disabled={recording}
+              disabled={recording || startingCamera}
               onClick={() => setFacingMode((f) => (f === "user" ? "environment" : "user"))}
-              title="Switch camera"
+              title={`Switch to ${facingMode === "user" ? "rear" : "front"} camera`}
+              aria-label={`Switch to ${facingMode === "user" ? "rear" : "front"} camera`}
             >
-              <RefreshCw size={14} /> Flip
+              <RefreshCw size={14} /> {facingMode === "user" ? "Rear" : "Front"}
             </button>
           </div>
         )}
@@ -284,9 +368,22 @@ function CameraCaptureModal({ open, onClose, onSendFile, sending = false }) {
               <img src={previewUrl} alt="Captured preview" />
             )
           ) : (
-            <video ref={videoRef} autoPlay muted playsInline />
+            <>
+              <video ref={videoRef} autoPlay muted playsInline />
+              {startingCamera && (
+                <div className="vn-camera-error" role="status" aria-live="polite" style={{ position: "absolute", color: "var(--text-primary, #f8fafc)" }}>
+                  Starting camera...
+                </div>
+              )}
+            </>
           )}
         </div>
+
+        {cameraNotice && !cameraError && (
+          <p role="status" style={{ margin: "0 16px 8px", fontSize: 12, color: "var(--status-warning, #fbbf24)", textAlign: "center" }}>
+            {cameraNotice}
+          </p>
+        )}
 
         <footer className="vn-camera-actions">
           {capturedFile ? (
@@ -295,11 +392,11 @@ function CameraCaptureModal({ open, onClose, onSendFile, sending = false }) {
                 <RotateCcw size={15} /> Retake
               </Button>
               <Button size="sm" onClick={handleSend} disabled={sending}>
-                <Send size={15} /> {sending ? "Sending..." : "Send"}
+                <Send size={15} /> {sending ? "Sending..." : "Use & Continue"}
               </Button>
             </>
           ) : mode === "photo" ? (
-            <Button size="sm" onClick={handleCapturePhoto} disabled={Boolean(cameraError)}>
+            <Button size="sm" onClick={handleCapturePhoto} disabled={Boolean(cameraError) || startingCamera}>
               <Camera size={16} /> Capture Photo
             </Button>
           ) : recording ? (
@@ -307,7 +404,7 @@ function CameraCaptureModal({ open, onClose, onSendFile, sending = false }) {
               <Square size={15} /> Stop Recording ({durationText})
             </Button>
           ) : (
-            <Button size="sm" onClick={handleStartVideoRecording} disabled={Boolean(cameraError)}>
+            <Button size="sm" onClick={handleStartVideoRecording} disabled={Boolean(cameraError) || startingCamera}>
               <Video size={16} /> Start Recording
             </Button>
           )}

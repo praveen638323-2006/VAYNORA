@@ -39,6 +39,10 @@ export function SocketProvider({ enabled = false, onAuthFailure, children }) {
     };
 
     const handleReconnectAttempt = () => {
+      const latestToken = getStoredAccessToken();
+      if (latestToken) {
+        client.auth = { token: latestToken };
+      }
       setConnectionStatus("reconnecting");
     };
 

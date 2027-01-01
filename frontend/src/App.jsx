@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, cloneElement, isValidElement, lazy, useEffect, useState } from "react";
 
 import {
   BrowserRouter,
@@ -20,6 +20,8 @@ const Dashboard = lazy(() => import("./pages/Dashboard"));
 
 function ProtectedRoute({ children }) {
   const [authStatus, setAuthStatus] = useState("loading");
+  const [verifiedUser, setVerifiedUser] = useState(null);
+  const [statusError, setStatusError] = useState("");
 
   useEffect(() => {
     const validateToken = async () => {
@@ -43,14 +45,24 @@ function ProtectedRoute({ children }) {
       }
 
       try {
-        // Verify token with Flask backend
-        await API.get("/auth/me");
+        // Verify token with Flask backend once and pass user down to avoid duplicate /auth/me
+        const res = await API.get("/auth/me");
+        setVerifiedUser(res?.data?.user || null);
+        setStatusError("");
         setAuthStatus("authenticated");
       } catch (error) {
         if (error.response?.status === 401) {
           clearStoredAuthSession();
           setAuthStatus("unauthenticated");
+        } else if (error?.code === "ECONNABORTED" || /timeout/i.test(error?.message || "")) {
+          setStatusError(
+            "The server is taking longer than expected to wake up. Please try again in a moment."
+          );
+          setAuthStatus("error");
         } else {
+          setStatusError(
+            "Unable to verify your session. Please check your connection and try again."
+          );
           setAuthStatus("error");
         }
       }
@@ -70,7 +82,7 @@ function ProtectedRoute({ children }) {
   if (authStatus === "error") {
     return (
       <div className="vn-status-screen">
-        <p>Unable to verify your session. Please check that the server is running.</p>
+        <p>{statusError || "Unable to verify your session. Please try again."}</p>
         <Button onClick={() => window.location.reload()}>Try Again</Button>
       </div>
     );
@@ -84,7 +96,9 @@ function ProtectedRoute({ children }) {
         setAuthStatus("unauthenticated");
       }}
     >
-      {children}
+      {isValidElement(children)
+        ? cloneElement(children, { initialUser: verifiedUser })
+        : children}
     </SocketProvider>
   ) : (
     <Navigate to="/" replace />

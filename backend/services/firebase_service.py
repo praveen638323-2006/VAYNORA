@@ -68,7 +68,7 @@ def get_firebase_app():
         )
 
 
-def verify_firebase_id_token(id_token):
+def verify_firebase_id_token(id_token, check_revoked=True):
     """Verify a Firebase ID token and return its decoded claims."""
     if not id_token or not isinstance(id_token, str):
         raise ValueError("A valid Firebase ID token is required.")
@@ -79,7 +79,7 @@ def verify_firebase_id_token(id_token):
         return auth.verify_id_token(
             id_token,
             app=firebase_app,
-            check_revoked=True,
+            check_revoked=check_revoked,
         )
     except Exception as exc:
         raise ValueError("Firebase authentication failed.") from exc

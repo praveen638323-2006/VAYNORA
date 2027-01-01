@@ -19,14 +19,13 @@ from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 class AuthHardeningM7TestCase(unittest.TestCase):
     def setUp(self):
-        clear_auth_rate_limits()
-        clear_all_presence()
         self.app = create_app({
             "TESTING": True,
             "IS_PRODUCTION": False,
             "DEBUG": False,
             "SECRET_KEY": "m7-test-secret-key-at-least-32-characters",
             "JWT_SECRET_KEY": "m7-test-jwt-secret-key-at-least-32-chars",
+            "REDIS_URL": "",
             "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
             "SQLALCHEMY_ENGINE_OPTIONS": {
                 "connect_args": {"check_same_thread": False},
@@ -35,6 +34,8 @@ class AuthHardeningM7TestCase(unittest.TestCase):
             "AUTH_LOGIN_MAX_FAILURES": 4,
             **ephemeral_encryption_config(),
         })
+        clear_auth_rate_limits()
+        clear_all_presence()
         self.client = self.app.test_client()
         with self.app.app_context():
             db.create_all()

@@ -18,7 +18,13 @@ import { useToast } from "../../hooks/useToast";
 import { firebaseAuth } from "../../firebase";
 
 import {
+  GoogleAuthProvider,
   RecaptchaVerifier,
+  getRedirectResult,
+  sendEmailVerification,
+  sendPasswordResetEmail,
+  signInWithPopup,
+  signInWithRedirect,
   signInWithPhoneNumber,
 } from "firebase/auth";
 
@@ -89,6 +95,8 @@ function Login({ onRegister }) {
   const [rememberMe, setRememberMe] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [needsVerification, setNeedsVerification] = useState(false);
 
   // ---------------------------------------
   // RECAPTCHA MANAGEMENT
@@ -110,6 +118,49 @@ function Login({ onRegister }) {
         container.innerHTML = "";
       }
     };
+  }, []);
+
+  // Complete Google Sign-In when returning from signInWithRedirect fallback
+  useEffect(() => {
+    let active = true;
+    getRedirectResult(firebaseAuth)
+      .then(async (result) => {
+        if (!active || !result?.user) return;
+        setLoading(true);
+        const idToken = await result.user.getIdToken(true);
+        const response = await API.post("/auth/google-login", {
+          id_token: idToken,
+        });
+        if (active) {
+          const data = response.data;
+          if (!data?.access_token || !data?.user) {
+            throw new Error("Invalid authentication response.");
+          }
+          storeAuthSession({
+            accessToken: data.access_token,
+            user: data.user,
+            csrfToken: data.csrf_token,
+            rememberMe: false,
+          });
+          toast.success(`Welcome back, ${data.user.full_name}.`);
+          navigate("/dashboard");
+        }
+      })
+      .catch((err) => {
+        if (!active) return;
+        setError(
+          err?.response?.data?.message ||
+            err?.message ||
+            "Google sign-in redirect failed. Please try again."
+        );
+      })
+      .finally(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // Resend OTP cooldown countdown
@@ -186,6 +237,8 @@ function Login({ onRegister }) {
 
     setLoginMode(mode);
     setError("");
+    setNotice("");
+    setNeedsVerification(false);
     setOtp("");
     setOtpSent(false);
     setResendCooldown(0);
@@ -243,7 +296,116 @@ function Login({ onRegister }) {
           err.message ||
           "Login failed. Please try again."
       );
+      if (err.response?.data?.code === "EMAIL_NOT_VERIFIED") {
+        setNeedsVerification(true);
+      }
     } finally {
+      setLoading(false);
+    }
+  };
+
+  // ---------------------------------------
+  // CONTINUE WITH GOOGLE (FIREBASE)
+  // ---------------------------------------
+
+  const handleGoogleSignIn = async () => {
+    if (inFlightRef.current || loading) return;
+    setError("");
+    setNotice("");
+    setNeedsVerification(false);
+    const provider = new GoogleAuthProvider();
+    provider.setCustomParameters({ prompt: "select_account" });
+    try {
+      inFlightRef.current = true;
+      setLoading(true);
+      const result = await signInWithPopup(firebaseAuth, provider);
+      const idToken = await result.user.getIdToken(true);
+      const response = await API.post("/auth/google-login", {
+        id_token: idToken,
+      });
+      completeLogin(response.data);
+    } catch (err) {
+      const code = err?.code || "";
+      if (code === "auth/popup-blocked") {
+        setNotice("Popup was blocked by your browser. Redirecting to Google sign-in...");
+        try {
+          await signInWithRedirect(firebaseAuth, provider);
+          return;
+        } catch {
+          setError("Popup was blocked and redirect sign-in could not start. Please allow popups for this site.");
+        }
+      } else if (code === "auth/popup-closed-by-user") {
+        setError(
+          "Google sign-in popup was closed before finishing. If you did not close it, allow popups and verify this domain is authorized in Firebase Console."
+        );
+      } else if (code === "auth/cancelled-popup-request") {
+        setError("Another sign-in window is already open. Please close or complete it and try again.");
+      } else if (code === "auth/unauthorized-domain") {
+        setError("This domain is not authorized for Google sign-in in Firebase Console.");
+      } else if (code === "auth/account-exists-with-different-credential") {
+        setError("An account already exists with this email using a different sign-in method.");
+      } else if (code === "auth/operation-not-allowed") {
+        setError("Google sign-in is not enabled in Firebase Console.");
+      } else if (code === "auth/network-request-failed") {
+        setError("Network error during Google sign-in. Please check your connection and try again.");
+      } else {
+        setError(
+          err?.response?.data?.message ||
+            err?.message ||
+            "Google sign-in failed. Please try again."
+        );
+      }
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  // ---------------------------------------
+  // FORGOT PASSWORD & RESEND VERIFICATION
+  // ---------------------------------------
+
+  const handleForgotPassword = async () => {
+    if (inFlightRef.current || loading) return;
+    setError("");
+    setNotice("");
+    const normalizedEmail = email.trim().toLowerCase();
+    if (!normalizedEmail || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(normalizedEmail)) {
+      setError("Enter your email address above first to reset your password.");
+      return;
+    }
+    try {
+      inFlightRef.current = true;
+      setLoading(true);
+      await sendPasswordResetEmail(firebaseAuth, normalizedEmail);
+      setNotice("If an account exists for this email, a password reset link has been sent.");
+      toast.success("Password reset request sent.");
+    } catch (err) {
+      if (err?.code === "auth/network-request-failed") {
+        setError("Network error while requesting password reset.");
+      } else {
+        setNotice("If an account exists for this email, a password reset link has been sent.");
+      }
+    } finally {
+      inFlightRef.current = false;
+      setLoading(false);
+    }
+  };
+
+  const handleResendVerification = async () => {
+    if (inFlightRef.current || loading || !firebaseAuth.currentUser) return;
+    setError("");
+    setNotice("");
+    try {
+      inFlightRef.current = true;
+      setLoading(true);
+      await sendEmailVerification(firebaseAuth.currentUser);
+      setNotice("Verification email sent. Please check your inbox.");
+      toast.success("Verification email sent.");
+    } catch {
+      setError("Unable to resend verification email right now. Please try again later.");
+    } finally {
+      inFlightRef.current = false;
       setLoading(false);
     }
   };
@@ -565,18 +727,35 @@ function Login({ onRegister }) {
             </div>
           </div>
 
-          <label className="vn-auth-checkbox">
-            <input
-              type="checkbox"
-              checked={rememberMe}
-              onChange={(e) =>
-                setRememberMe(e.target.checked)
-              }
-            />
-            <span>
-              Keep me signed in on this device
-            </span>
-          </label>
+          <div className="vn-auth-row-between">
+            <label className="vn-auth-checkbox">
+              <input
+                type="checkbox"
+                checked={rememberMe}
+                onChange={(e) =>
+                  setRememberMe(e.target.checked)
+                }
+              />
+              <span>
+                Keep me signed in on this device
+              </span>
+            </label>
+
+            <button
+              type="button"
+              className="vn-auth-link"
+              onClick={handleForgotPassword}
+              disabled={loading}
+            >
+              Forgot password?
+            </button>
+          </div>
+
+          {notice && (
+            <p role="status" className="vn-auth-alert vn-auth-alert--success">
+              {notice}
+            </p>
+          )}
 
           {error && (
             <p
@@ -585,6 +764,17 @@ function Login({ onRegister }) {
             >
               {error}
             </p>
+          )}
+
+          {needsVerification && firebaseAuth.currentUser && (
+            <button
+              type="button"
+              className="vn-auth-link"
+              onClick={handleResendVerification}
+              disabled={loading}
+            >
+              Resend verification email
+            </button>
           )}
 
           <button
@@ -597,6 +787,21 @@ function Login({ onRegister }) {
             </span>
 
             {!loading && <ArrowRight size={16} />}
+          </button>
+
+          <button
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleSignIn}
+            className="vn-btn vn-auth-google-btn"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.52 12.27c0-.85-.08-1.68-.22-2.48H12v4.69h6.46a5.52 5.52 0 0 1-2.4 3.62v3h3.88c2.27-2.09 3.58-5.17 3.58-8.83Z" />
+              <path fill="#34A853" d="M12 24c3.24 0 5.95-1.07 7.93-2.9l-3.88-3c-1.08.72-2.45 1.15-4.05 1.15-3.12 0-5.76-2.11-6.7-4.94H1.29v3.1A12 12 0 0 0 12 24Z" />
+              <path fill="#FBBC05" d="M5.3 14.31A7.2 7.2 0 0 1 4.92 12c0-.8.14-1.58.38-2.31v-3.1H1.29a12 12 0 0 0 0 10.82l4.01-3.1Z" />
+              <path fill="#EA4335" d="M12 4.75c1.76 0 3.34.61 4.58 1.8l3.44-3.44C17.95 1.19 15.24 0 12 0A12 12 0 0 0 1.29 6.59l4.01 3.1c.94-2.83 3.58-4.94 6.7-4.94Z" />
+            </svg>
+            <span>Continue with Google</span>
           </button>
         </form>
       )}
@@ -768,7 +973,7 @@ function Login({ onRegister }) {
               {loading
                 ? "Please wait..."
                 : isNewAccount
-                  ? "Create Account"
+                  ? "Register Account"
                   : otpSent
                     ? "Verify OTP"
                     : "Send OTP"}
@@ -821,7 +1026,7 @@ function Login({ onRegister }) {
           onClick={onRegister}
           className="vn-auth-link"
         >
-          Create an account
+          Register Account
         </button>
       </p>
 

@@ -486,6 +486,41 @@ textarea {
   margin-top: 2px;
 }
 
+.vn-auth-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.vn-auth-google-btn {
+  width: 100%;
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 12px);
+  background: var(--bg-elevated, var(--bg-surface));
+  color: var(--text-primary);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease, transform 0.15s ease;
+}
+
+.vn-auth-google-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+  transform: translateY(-1px);
+}
+
+.vn-auth-google-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
 .vn-auth-switch {
   margin: 20px 0 0;
   text-align: center;

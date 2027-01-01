@@ -282,13 +282,35 @@ class S3CompatibleAttachmentStorage:
         self.bucket = bucket
         self.key_prefix = normalized_prefix
         self.allow_named_objects = bool(allow_named_objects)
-        self.client = boto3.client(
-            "s3",
-            endpoint_url=endpoint_url or None,
-            region_name=region or "auto",
-            aws_access_key_id=access_key or None,
-            aws_secret_access_key=secret_key or None,
-        )
+        # Backblaze B2 & S3-compatible providers reject boto3 1.36+ default flexible CRC checksum headers.
+        client_kwargs = {
+            "endpoint_url": endpoint_url or None,
+            "region_name": region or "auto",
+            "aws_access_key_id": access_key or None,
+            "aws_secret_access_key": secret_key or None,
+        }
+        try:
+            from botocore.config import Config as BotoConfig
+
+            boto_cfg_kwargs = {
+                "signature_version": "s3v4",
+                "s3": {"addressing_style": "path"},
+                "retries": {"max_attempts": 3, "mode": "standard"},
+                "connect_timeout": 10,
+                "read_timeout": 60,
+            }
+            try:
+                boto_config = BotoConfig(
+                    request_checksum_calculation="when_required",
+                    response_checksum_validation="when_required",
+                    **boto_cfg_kwargs,
+                )
+            except TypeError:
+                boto_config = BotoConfig(**boto_cfg_kwargs)
+            client_kwargs["config"] = boto_config
+        except ImportError:
+            pass
+        self.client = boto3.client("s3", **client_kwargs)
 
     def _object_key(self, storage_name):
         if self.allow_named_objects:
@@ -310,8 +332,22 @@ class S3CompatibleAttachmentStorage:
         except AttachmentSecurityError:
             raise
         except Exception as exc:
-            logger.error("Object storage upload failed (%s)", type(exc).__name__)
-            raise AttachmentSecurityError("Cloud attachment upload failed.") from exc
+            resp = getattr(exc, "response", None) or {}
+            err_info = resp.get("Error") or {}
+            err_code = err_info.get("Code") or "unknown"
+            http_status = (resp.get("ResponseMetadata") or {}).get("HTTPStatusCode") or "unknown"
+            logger.error(
+                "Object storage upload failed (exc=%s code=%s status=%s prefix=%s)",
+                type(exc).__name__,
+                err_code,
+                http_status,
+                self.key_prefix,
+            )
+            raise AttachmentSecurityError(
+                f"Cloud attachment upload failed ({err_code})."
+                if err_code != "unknown"
+                else "Cloud attachment upload failed."
+            ) from exc
 
     def get_bytes(self, storage_name):
         try:

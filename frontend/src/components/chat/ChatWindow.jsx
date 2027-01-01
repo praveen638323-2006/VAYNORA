@@ -687,8 +687,17 @@ function ChatWindow({ selectedChat, currentUserId, messages, savedMessages = [],
           );
           break;
         }
+        const errMsg =
+          uploadErr?.response?.data?.message ||
+          (uploadErr?.code === "ECONNABORTED"
+            ? "Upload timed out. Please retry."
+            : uploadErr?.message || "Upload failed. Please retry.");
         setStagedFiles((prev) =>
-          prev.map((item) => (item.id === entry.id ? { ...item, status: "error" } : item))
+          prev.map((item) =>
+            item.id === entry.id
+              ? { ...item, status: "error", progress: 0, errorMessage: errMsg }
+              : item
+          )
         );
       }
     }
@@ -933,6 +942,11 @@ function ChatWindow({ selectedChat, currentUserId, messages, savedMessages = [],
                   {formatFileSize(entry.file.size)} · {entry.status}
                   {entry.caption ? ` · “${entry.caption.slice(0, 40)}${entry.caption.length > 40 ? "…" : ""}”` : ""}
                 </small>
+                {entry.status === "error" && entry.errorMessage && (
+                  <small role="alert" style={{ display: "block", color: "var(--status-danger, #f87171)", marginTop: 2 }}>
+                    {entry.errorMessage}
+                  </small>
+                )}
                 {entry.status === "uploading" && (
                   <div className="vn-upload-progress">
                     <span style={{ width: `${entry.progress}%` }} />

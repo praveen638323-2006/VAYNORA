@@ -1,5 +1,7 @@
 import os
-from flask import Flask, jsonify, request
+import time
+from uuid import uuid4
+from flask import Flask, g, jsonify, request
 from flask_cors import CORS
 from sqlalchemy import text
 
@@ -208,7 +210,8 @@ def create_app(test_config=None):
             r"/api/*": {
                 "origins": cors_origins,
                 "methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-                "allow_headers": ["Content-Type", "Authorization", "X-CSRF-Token", "X-Vault-Token", "X-Personal-Chat-Token"],
+                "allow_headers": ["Content-Type", "Authorization", "X-CSRF-Token", "X-Vault-Token", "X-Personal-Chat-Token", "X-Request-ID"],
+                "expose_headers": ["X-Request-ID"],
                 "supports_credentials": True,
             }
         }
@@ -243,6 +246,8 @@ def create_app(test_config=None):
         cors_allowed_origins=cors_origins,
         max_http_buffer_size=1024 * 1024,
         cookie=None,
+        ping_interval=25,
+        ping_timeout=60,
         message_queue=message_queue_url,
         channel=app.config.get("REDIS_KEY_PREFIX", "vaynora"),
     )
@@ -260,11 +265,30 @@ def create_app(test_config=None):
 
     @app.before_request
     def enforce_https_in_production():
+        g.request_started_at = time.perf_counter()
+        incoming_id = (request.headers.get("X-Request-ID") or "").strip()
+        # Keep only short safe identifiers from clients
+        g.request_id = incoming_id[:64] if incoming_id and incoming_id.replace("-", "").isalnum() else uuid4().hex[:16]
         return enforce_https_request(app.config)
 
     @app.after_request
     def apply_security_headers(response):
         response = apply_transport_security_headers(response, app.config)
+        req_id = getattr(g, "request_id", None)
+        if req_id:
+            response.headers.setdefault("X-Request-ID", req_id)
+        started = getattr(g, "request_started_at", None)
+        if started is not None and request.path.startswith("/api/"):
+            elapsed_ms = (time.perf_counter() - started) * 1000.0
+            if elapsed_ms >= 500.0:
+                app.logger.warning(
+                    "slow_request id=%s method=%s path=%s status=%s duration_ms=%.1f",
+                    req_id or "-",
+                    request.method,
+                    request.path,
+                    response.status_code,
+                    elapsed_ms,
+                )
         # Lightweight zero-dependency gzip compression for JSON/text API payloads >= 1 KB
         try:
             accept_enc = (request.headers.get("Accept-Encoding") or "").lower()
@@ -321,6 +345,7 @@ def create_app(test_config=None):
             })
 
         except Exception:
+            db.session.rollback()
             app.logger.exception("Database connection failed")
 
             return jsonify({

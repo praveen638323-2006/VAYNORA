@@ -1,6 +1,9 @@
+import logging
 from flask import current_app, request
 from flask_jwt_extended import decode_token
 from flask_socketio import ConnectionRefusedError, emit, join_room, leave_room
+
+logger = logging.getLogger("vaynora.sockets")
 
 from extensions import db
 from models import ConversationMember, User
@@ -315,13 +318,19 @@ def register_socket_events(socketio):
             emit("socket_error", err)
             return err
 
-        msg_data, already_existed, err_msg, _status_code = create_persisted_message(
-            conversation_id=conversation_id,
-            sender_id=user.id,
-            content=data.get("content") if isinstance(data, dict) else None,
-            client_message_id=data.get("client_message_id") if isinstance(data, dict) else None,
-            online_user_ids=get_online_user_ids(),
-        )
+        try:
+            msg_data, already_existed, err_msg, _status_code = create_persisted_message(
+                conversation_id=conversation_id,
+                sender_id=user.id,
+                content=data.get("content") if isinstance(data, dict) else None,
+                client_message_id=data.get("client_message_id") if isinstance(data, dict) else None,
+                online_user_ids=get_online_user_ids(),
+            )
+        except Exception:
+            logger.exception("Unexpected error persisting socket message conv_id=%s", conversation_id)
+            err = {"success": False, "message": "Unable to send message right now. Please retry."}
+            emit("socket_error", err)
+            return err
 
         if err_msg:
             err = {"success": False, "message": err_msg}
@@ -329,12 +338,18 @@ def register_socket_events(socketio):
             return err
 
         if not already_existed:
-            broadcast_to_conversation_members(
-                socketio,
-                conversation_id,
-                "new_message",
-                msg_data,
-            )
+            try:
+                broadcast_to_conversation_members(
+                    socketio,
+                    conversation_id,
+                    "new_message",
+                    msg_data,
+                )
+            except Exception:
+                logger.warning(
+                    "Broadcast failed after message persisted conv_id=%s",
+                    conversation_id,
+                )
 
         return {
             "success": True,

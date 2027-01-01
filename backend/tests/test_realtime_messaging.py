@@ -17,13 +17,13 @@ from tests.test_helpers import ephemeral_encryption_config  # noqa: E402
 
 class RealtimeMessagingTestCase(unittest.TestCase):
     def setUp(self):
-        clear_all_presence()
         self.app = create_app({
             "TESTING": True,
             "IS_PRODUCTION": False,
             "DEBUG": False,
             "SECRET_KEY": "test-secret-key-at-least-32-characters-long",
             "JWT_SECRET_KEY": "test-jwt-secret-key-at-least-32-chars-long",
+            "REDIS_URL": "",
             "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
             "SQLALCHEMY_ENGINE_OPTIONS": {
                 "connect_args": {"check_same_thread": False},
@@ -31,6 +31,7 @@ class RealtimeMessagingTestCase(unittest.TestCase):
             },
             **ephemeral_encryption_config(),
         })
+        clear_all_presence()
         self.http_client = self.app.test_client()
 
         with self.app.app_context():

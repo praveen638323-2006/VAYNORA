@@ -199,10 +199,21 @@ def build_sqlalchemy_engine_options(app_config):
     base_options = dict(app_config.get("SQLALCHEMY_ENGINE_OPTIONS") or {})
     tls_info = resolve_database_tls_settings(app_config)
 
-    if tls_info["is_postgres"] and tls_info["connect_args"]:
+    if tls_info["is_postgres"]:
         existing_connect_args = dict(base_options.get("connect_args") or {})
         existing_connect_args.update(tls_info["connect_args"])
+        # Bound connect wait and enable TCP keepalives to detect dropped Neon/cloud connections
+        connect_timeout = int(app_config.get("DB_CONNECT_TIMEOUT", 10) or 10)
+        existing_connect_args.setdefault("connect_timeout", max(3, connect_timeout))
+        existing_connect_args.setdefault("keepalives", 1)
+        existing_connect_args.setdefault("keepalives_idle", 30)
+        existing_connect_args.setdefault("keepalives_interval", 10)
+        existing_connect_args.setdefault("keepalives_count", 3)
         base_options["connect_args"] = existing_connect_args
+    else:
+        # SQLite (tests / local dev) uses NullPool/StaticPool which rejects queue-pool kwargs
+        for pg_only_key in ("pool_size", "max_overflow", "pool_timeout"):
+            base_options.pop(pg_only_key, None)
 
     return base_options
 

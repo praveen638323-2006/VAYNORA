@@ -1,7 +1,14 @@
 import { useState } from "react";
 import { Eye, EyeOff, ArrowRight, BriefcaseBusiness, UserRound } from "lucide-react";
+import {
+  createUserWithEmailAndPassword,
+  sendEmailVerification,
+  signInWithEmailAndPassword,
+} from "firebase/auth";
 import API from "../../api";
+import { firebaseAuth } from "../../firebase";
 import { useToast } from "../../hooks/useToast";
+import { syncFirebaseEmailVerification } from "../../utils/firebaseEmailRegistration";
 
 function Register({ onLogin }) {
   const toast = useToast();
@@ -19,6 +26,7 @@ function Register({ onLogin }) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [verificationUser, setVerificationUser] = useState(null);
 
   const handleChange = (e) => {
     setFormData((prev) => ({
@@ -74,22 +82,39 @@ function Register({ onLogin }) {
 
       const response = await API.post("/auth/register", payload);
 
-      const msg = response.data.message || "Account created successfully.";
-      setSuccess(msg);
-      toast.success(
-        formData.account_type === "business"
-          ? "Business account created! You can now sign in."
-          : "Account created! You can now sign in."
-      );
-
-      setFormData({
-        full_name: "",
-        email: "",
-        password: "",
-        confirmPassword: "",
-        account_type: "personal",
-        workspace_name: "",
+      const syncResult = await syncFirebaseEmailVerification({
+        email: payload.email,
+        password: payload.password,
+        backendMessage: response.data.message,
+        firebaseAuth,
+        createUser: createUserWithEmailAndPassword,
+        signInUser: signInWithEmailAndPassword,
+        sendVerification: sendEmailVerification,
       });
+
+      setVerificationUser(syncResult.user);
+
+      if (syncResult.error) {
+        setError(syncResult.error);
+      } else {
+        setSuccess(syncResult.message);
+        toast.success(
+          formData.account_type === "business"
+            ? "Business account registered!"
+            : "Account registered!"
+        );
+      }
+
+      if (syncResult.resetForm) {
+        setFormData({
+          full_name: "",
+          email: "",
+          password: "",
+          confirmPassword: "",
+          account_type: "personal",
+          workspace_name: "",
+        });
+      }
     } catch (err) {
       setError(
         err.response?.data?.message || "Registration failed. Please try again."
@@ -235,12 +260,33 @@ function Register({ onLogin }) {
           </p>
         )}
 
+        {verificationUser && (
+          <button
+            type="button"
+            disabled={loading}
+            className="vn-auth-link"
+            onClick={async () => {
+              try {
+                setLoading(true);
+                await sendEmailVerification(verificationUser);
+                toast.success("Verification email resent.");
+              } catch {
+                setError("Could not resend verification email. Please wait and try again.");
+              } finally {
+                setLoading(false);
+              }
+            }}
+          >
+            Resend verification email
+          </button>
+        )}
+
         <button
           type="submit"
           disabled={loading}
           className="vn-btn vn-btn-primary vn-auth-submit"
         >
-          <span>{loading ? "Creating Account..." : "Create Account"}</span>
+          <span>{loading ? "Registering Account..." : "Register Account"}</span>
           {!loading && <ArrowRight size={16} />}
         </button>
       </form>

@@ -50,8 +50,15 @@ class Config:
     SQLALCHEMY_TRACK_MODIFICATIONS = False
     SQLALCHEMY_ENGINE_OPTIONS = {
         "pool_pre_ping": True,
-        "pool_recycle": 300,
+        "pool_recycle": max(60, int(os.getenv("DB_POOL_RECYCLE", "300"))),
+        "pool_size": max(1, int(os.getenv("DB_POOL_SIZE", "5"))),
+        "max_overflow": max(0, int(os.getenv("DB_MAX_OVERFLOW", "5"))),
+        "pool_timeout": max(5, int(os.getenv("DB_POOL_TIMEOUT", "10"))),
     }
+    DB_CONNECT_TIMEOUT = max(3, int(os.getenv("DB_CONNECT_TIMEOUT", "10")))
+    JWT_REVOCATION_CACHE_TTL_SECONDS = max(
+        0.0, float(os.getenv("JWT_REVOCATION_CACHE_TTL_SECONDS", "5.0"))
+    )
 
     # Explicit JWT & session security defaults
     JWT_TOKEN_LOCATION = ["headers"]
